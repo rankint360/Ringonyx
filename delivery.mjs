@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID, createCipheriv, createDecipheriv, createHmac } from 'node:crypto';
 import { nativeProviders, nativeRequest, nativeResult, readProviderJSON } from './native-providers.mjs';
 const providers = ['google-ads','meta','hubspot','salesforce','slack','transcription','caller-lookup','caller-profiles',
-  'booking','email','payments','payouts','carrier','lead-delivery','webhook','ai','bidding','pixels'];
+  'booking','email','payments','payouts','carrier','lead-delivery','webhook','ai','bidding','pixels','push'];
 export function delivery(db, { query, run, transaction, required, fail, now }, options = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS saved_credentials (
@@ -173,6 +173,7 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
         let error = null;
         let result = null;
         try {
+          if(job.provider==='push'&&JSON.parse(job.payload).deadline<now())throw Error('Push notification window expired.');
           if (job.provider==='bidding') {
             const deadline=JSON.parse(job.payload).deadline;
             if (deadline && deadline<now()) throw Error('Bid deadline expired before dispatch.');
@@ -188,7 +189,7 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
             .update(timestamp+'.'+job.payload).digest('hex');
           const payload=JSON.parse(job.payload);
           const credentials=mode==='native' ? JSON.parse(connection.secret ? decrypt(connection.secret) : '{}') : null;
-          const request=mode==='native' ? nativeRequest(job.provider,url.href,credentials,payload,{recording:id=>options.recording?.(job.account,id),authorize:(id,url)=>authorize(job.account,id,url)}) : {url:url.href,method:'POST',headers,body:job.payload};
+          const request=mode==='native' ? nativeRequest(job.provider,url.href,credentials,payload,{recording:id=>options.recording?.(job.account,id),phoneSubscription:id=>options.phoneSubscription?.(job.account,id),emailBrand:options.emailBrand?.(job.account),authorize:(id,url)=>authorize(job.account,id,url)}) : {url:url.href,method:'POST',headers,body:job.payload};
           if (!allowed.includes(new URL(request.url).hostname)) throw Error('Native API host is not in the server delivery allowlist.');
           const response = await (options.fetch || fetch)(request.url,{
             method:request.method,headers:{...request.headers,'Idempotency-Key':job.id},body:request.body,redirect:'error',signal:AbortSignal.timeout(job.provider==='bidding' ? Math.max(1,Math.min(10000,Date.parse(payload.deadline)-Date.parse(now()))) : 60000)
@@ -208,7 +209,8 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
           }
           run('INSERT INTO delivery_attempts (job,status,error,created) VALUES (?,?,?,?)',job.id,status,error,now());
           const attempts = job.attempts+1;
-          const state = error ? (attempts>=5 ? 'failed':'queued'):'delivered';
+          const expiredPush=job.provider==='push'&&[404,410].includes(status);if(expiredPush)options.expirePush?.(job.account,JSON.parse(job.payload).subscription);
+          const state = error ? (attempts>=5||expiredPush||job.provider==='push'&&JSON.parse(job.payload).deadline<now() ? 'failed':'queued'):'delivered';
           run('UPDATE delivery_jobs SET state=?,attempts=?,error=?,lease=NULL,available=? WHERE id=?',
             state,attempts,error,new Date(Date.parse(now())+Math.min(3600000,30000*2**attempts)).toISOString(),job.id);
           run('DELETE FROM delivery_leases WHERE job=? AND owner=?',job.id,job.owner);

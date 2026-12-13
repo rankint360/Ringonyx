@@ -96,6 +96,7 @@ export function intelligence(db,{query,run,transaction,required,whole,fail,now,d
           if (!['low','normal','high'].includes(data.urgency)) fail('Invalid urgency.');
           result={summary:required(data.summary,'summary'),intent:required(data.intent,'intent'),score,
             sentiment:data.sentiment,urgency:data.urgency,coaching:text(data.coaching||'','coaching',2000)};
+          const places=data.places||[];if(!Array.isArray(places)||places.length>20||places.some(v=>typeof v!=='string'||v.length>200))fail('Use up to 20 mentioned place names.');result.places=[...new Set(places.map(v=>v.trim()).filter(Boolean))];
           if (data.classification && !['qualified','spam','wrong-number','solicitor'].includes(data.classification)) fail('Invalid classification.');
           if (data.classification) result.classification=data.classification;
           shop.recordUsage(request.account,{reference:'analysis-result:'+id,kind:'analysis',units:1,cents:0});

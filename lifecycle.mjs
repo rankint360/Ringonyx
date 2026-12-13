@@ -30,6 +30,7 @@ export function lifecycle(db, { query, run, transaction, required, whole, fail, 
     CREATE TABLE IF NOT EXISTS publisher_payout_lines (
       call TEXT PRIMARY KEY REFERENCES network_calls(id), request TEXT NOT NULL REFERENCES publisher_payout_requests(id), cents INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS manual_payout_receipts(request TEXT PRIMARY KEY REFERENCES publisher_payout_requests(id),account TEXT NOT NULL REFERENCES accounts(id),reference TEXT NOT NULL,paid TEXT NOT NULL,note TEXT NOT NULL,UNIQUE(account,reference));
     CREATE TABLE IF NOT EXISTS publisher_payout_cancellations (
       request TEXT PRIMARY KEY REFERENCES publisher_payout_requests(id), created TEXT NOT NULL
     );
@@ -169,6 +170,7 @@ export function lifecycle(db, { query, run, transaction, required, whole, fail, 
         return {id,cents,state:'queued'};
       });
       if (action==='cancel-payout') return transaction(()=>{
+        if(query('SELECT request FROM manual_payout_receipts WHERE request=?',data.id).length)fail('A paid statement cannot be canceled.',409);
         const id=required(data.id,'payout');
         if (!query('SELECT id FROM publisher_payout_requests WHERE id=? AND account=?',id,account).length) fail('Unknown payout.',404);
         if (query('SELECT request FROM publisher_payout_cancellations WHERE request=?',id).length) return {canceled:true};

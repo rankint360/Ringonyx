@@ -22,8 +22,8 @@ export function mountConsole(session) {
       (index === 6 ? '<small class="nav-group">Set up</small>' : '') +
       '<a class="' + (location.pathname === path.split('#')[0] || (path==='/handling'&&['/targets','/targets/new','/targets/groups','/value-lists','/flows','/flows/audio','/tcpa'].includes(location.pathname)) || (path==='/reports'&&(location.pathname.startsWith('/reports/')||location.pathname==='/insights')) || (path==='/settings'&&location.pathname.startsWith('/settings/')) ? 'selected' : '') +
       '" href="' + path + '"><span>' + icon + '</span>' + label + '</a>').join('') + '</nav>' +
-    '<a class="getting-started" href="/overview">Getting started →</a><div class="console-user">' +
-    encode(session.email) + '<small>' + encode(session.role) + '</small></div>';
+    '<a class="getting-started" href="/start">Getting started →</a><div class="console-user">' +
+    encode(session.email) + '<small>' + encode(session.workspaceRole||session.role) + '</small></div>';
   document.body.prepend(sidebar);
   const top = document.createElement('div');
   top.className = 'console-top';
@@ -34,7 +34,7 @@ export function mountConsole(session) {
   dialog.innerHTML='<div class="console-toolbar"><h2>Search workspace</h2><button type="button" id="close-workspace-search">Close</button></div><label>Search<input type="search" id="workspace-search-input" autocomplete="off" placeholder="Name, number, caller or page"></label><div id="workspace-search-results" aria-live="polite"></div>';
   document.body.append(dialog);
   const search=dialog.querySelector('input'),results=dialog.querySelector('#workspace-search-results');let timer,sequence=0;
-  const pages=[...links,['Call flows','/flows'],['Audio files','/flows/audio'],['TCPA Shield','/tcpa'],['Email alerts','/settings/email-alerts'],['Targets','/targets'],['Target groups','/targets/groups'],['Value lists','/value-lists'],['Tracking pixels','/settings/tracking-pixels'],['Saved logins','/settings/logins']];
+  const pages=[...links,['Getting started','/start'],['Tenant setup','/setup/tenant'],['Buyer setup','/setup/buyer'],['Forward calls','/setup/forward'],['Bulk review','/calls/bulk'],['Blocked callers','/blocklist'],['Call flows','/flows'],['Audio files','/flows/audio'],['TCPA Shield','/tcpa'],['Email alerts','/settings/email-alerts'],['Targets','/targets'],['Target groups','/targets/groups'],['Value lists','/value-lists'],['Tracking pixels','/settings/tracking-pixels'],['Saved logins','/settings/logins']];
   const draw=items=>{results.innerHTML=items.length?items.map(item=>'<a class="workspace-search-result" href="'+encode(item.href)+'"><strong>'+encode(item.label)+'</strong><small>'+encode(item.kind)+' · '+encode(item.detail||'')+'</small></a>').join(''):'<p>No matches.</p>';};
   const open=()=>{clearTimeout(timer);sequence++;search.value='';if(!dialog.open)dialog.showModal();search.focus();draw(pages.map(([label,href])=>({label,href,kind:'Page'})));};
   top.querySelector('.console-search-trigger').onclick=open;
@@ -77,6 +77,7 @@ export async function renderConsole({ request, escape: e, money, history, sessio
   const [calls, sites] = await Promise.all([request('calls'), request('sites')]);
   const settings = await request('management');
   const timezone = settings.business.timezone;
+  const overview=path==='/overview'?await request('overview'):null;
   const title = (heading, description) => '<h1>' + heading + '</h1><p class="console-muted">' + description + '</p>';
   const panel = content => '<section class="console-panel">' + content + '</section>';
   const tools = '<div class="console-toolbar"><label>Date range <select id="period"><option value="7">7 days</option>' +
@@ -154,13 +155,13 @@ export async function renderConsole({ request, escape: e, money, history, sessio
         '<div class="chart-row"><span>' + e(day) + '</span><meter min="0" max="' +
         Math.max(...groups.values()) + '" value="' + count + '">' + count + '</meter><b>' + count + '</b></div>').join('') :
         '<div class="console-empty">No calls in this range yet.</div>';
-      document.querySelector('#overview-data').innerHTML = (path === '/overview' ? panel('<h3>Get your first calls</h3>' +
-        '<div class="setup-grid"><div><h4>Get a tracking number</h4><p>Add an existing number or prepare a carrier request.</p><a href="/numbers">Open numbers →</a></div>' +
-        '<div><h4>Set up your ring tree</h4><p>Assign a renter and test fallback destinations.</p><a href="/app#routing">Open call handling →</a></div>' +
-        '<div><h4>Check the result</h4><p>Inspect qualification and the invoice line.</p><a href="/calls">Open calls →</a></div></div>') : '') +
+      const matchesPeriod=row=>{const period=document.getElementById('period').value;if(['month','last-month','custom'].includes(period)){let from=document.getElementById('report-start').value,through=document.getElementById('report-end').value,today=businessDay(new Date(),timezone);if(period==='month'){from=today.slice(0,7)+'-01';through=today;}if(period==='last-month'){const d=new Date(today.slice(0,7)+'-01T12:00:00Z');d.setUTCDate(0);through=d.toISOString().slice(0,10);from=through.slice(0,7)+'-01';}const day=businessDay(row.created,timezone);return (!from||day>=from)&&(!through||day<=through);}return inDateRange(row.created,Number(period),timezone);};
+      const overviewMoney=overview?.money.filter(matchesPeriod)||[],earned=overviewMoney.reduce((sum,r)=>sum+r.revenue,0),payouts=overviewMoney.reduce((sum,r)=>sum+r.payout,0),cost=overview?.costs.filter(matchesPeriod).reduce((sum,r)=>sum+r.cents,0)||0,today=businessDay(new Date(),timezone),overdue=overview?.invoices.filter(i=>!i.voided&&i.cents>i.applied&&i.due&&i.due.slice(0,10)<today).length||0;
+      document.querySelector('#overview-data').innerHTML = (overview&&!overview.setup.hidden?panel('<h3>Get your first calls</h3><p>'+overview.setup.completed+' of 5 complete - <a href="/start">See every step</a></p><progress max="5" value="'+overview.setup.completed+'"></progress><div class="setup-grid">'+overview.setup.checklist.filter(s=>!s.done).slice(0,3).map(s=>'<div><h4>'+e(s.name)+'</h4><a href="'+e(s.href)+'">Continue →</a></div>').join('')+'</div>'):'')+
         '<div class="metric-grid">' + [['Calls', filtered.length], ['Answer rate', filtered.length ? Math.round(answered.length / filtered.length * 100) + '%' : '—'],
           ['Billable calls', billable], ['Revenue', money(revenue)]].map(([label, value]) =>
           panel('<small>' + label + '</small><strong class="metric">' + value + '</strong>')).join('') + '</div>' +
+        (overview?panel('<h3>Needs attention</h3><div class="attention-grid">'+[['Open disputes',overview.openDisputes],['Targets at capacity',overview.fullTargets],['Missed calls today',calls.filter(c=>c.outcome==='missed'&&businessDay(c.created,timezone)===today).length],['Unrouted calls today',calls.filter(c=>c.outcome==='unrouted'&&businessDay(c.created,timezone)===today).length],['Overdue invoices',overdue]].map(([label,count])=>'<p>'+e(label)+' <strong>'+count+'</strong></p>').join('')+'</div>')+panel('<h3>Money</h3><p>Recorded call, network, booking and invoiced-rent revenue <strong>'+money(earned)+'</strong></p><p>Publisher payouts -'+money(payouts)+'</p><p>Recorded usage cost -'+money(cost)+'</p><strong>Recorded profit '+money(earned-payouts-cost)+'</strong><p>Unrecorded provider costs, taxes and subscriptions are excluded.</p>'):'')+
         '<div class="report-grid">' + panel('<h3>Calls per day</h3>' + chart) +
         panel('<h3>What happened to calls</h3>' + ['answered', 'missed', 'pending', 'unrouted'].map(outcome =>
           '<p class="outcome-row"><span>' + outcome + '</span><b>' + filtered.filter(call => call.outcome === outcome).length + '</b></p>').join('')) + '</div>' +
@@ -197,7 +198,7 @@ export async function renderConsole({ request, escape: e, money, history, sessio
     document.querySelector('#export').onclick = () => download(filtered);
     draw();
   } else if (path === '/calls') {
-      dashboard.innerHTML = '<nav class="settings-tabs"><a href="/calls">Call log</a><a href="/live">Live now</a><a href="/dialer">Dialer</a><a href="/calls/import">Import history</a></nav>'+title('Call log', 'Inspect incoming calls and qualified charges') + tools +
+      dashboard.innerHTML = '<nav class="settings-tabs"><a href="/calls">Call log</a><a href="/live">Live now</a><a href="/dialer">Dialer</a><a href="/calls/import">Import history</a><a href="/calls/bulk">Bulk review</a></nav>'+title('Call log', 'Inspect incoming calls and qualified charges') + tools +
       panel('<div class="console-toolbar"><input id="call-search" placeholder="Search site, source or destination" aria-label="Search calls">' +
         '<select id="outcome" aria-label="Call status"><option value="">Any status</option>' +
         ['answered', 'missed', 'pending', 'unrouted'].map(x => '<option>' + x + '</option>').join('') +

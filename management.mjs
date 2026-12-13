@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 import { security } from './security.mjs';
+import {assignableRoles} from './public/role-model.js';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 export function management(db, { query, run, transaction, fail, required, now }) {
@@ -49,8 +50,11 @@ export function management(db, { query, run, transaction, fail, required, now })
         if (!invite) fail('Invalid or expired invitation.', 404);
         if (query('SELECT id FROM users WHERE email=?', invite.email).length) fail('Email already registered.', 409);
         const salt = randomBytes(16).toString('hex');
-        run('INSERT INTO users VALUES (?, ?, ?, ?, ?, ?)', randomUUID(), invite.account, invite.email,
+        const memberId=randomUUID(),workspaceRole=query('SELECT role FROM invite_workspace_roles WHERE token=?',invite.token)[0]?.role;
+        run('INSERT INTO users VALUES (?, ?, ?, ?, ?, ?)', memberId, invite.account, invite.email,
           invite.role, salt, scryptSync(data.password, salt, 64).toString('hex'));
+        if(workspaceRole)run('INSERT INTO user_workspace_roles VALUES (?,?)',memberId,workspaceRole);
+        run('DELETE FROM invite_workspace_roles WHERE token=?',invite.token);
         run('DELETE FROM team_invites WHERE token=?', invite.token);
         return { accepted: true };
       });
@@ -68,10 +72,10 @@ export function management(db, { query, run, transaction, fail, required, now })
         history: query('SELECT event,device,address,created FROM login_history WHERE user=? ORDER BY id DESC LIMIT 100', user.id),
         teamHistory: user.role === 'owner' ? query(`SELECT u.email,h.event,h.device,h.address,h.created
           FROM login_history h JOIN users u ON u.id=h.user WHERE u.account=? ORDER BY h.id DESC LIMIT 100`, user.account) : [],
-        team: user.role === 'owner' ? query(`SELECT u.id,u.email,u.role,p.name FROM users u
-          LEFT JOIN user_profiles p ON p.user=u.id LEFT JOIN renter_users r ON r.user=u.id
+        team: user.role === 'owner' ? query(`SELECT u.id,u.email,u.role,wr.role AS workspace_role,p.name,EXISTS(SELECT 1 FROM user_totp t WHERE t.user=u.id AND t.enabled=1) AS two_factor FROM users u
+          LEFT JOIN user_workspace_roles wr ON wr.user=u.id LEFT JOIN user_profiles p ON p.user=u.id LEFT JOIN renter_users r ON r.user=u.id
           WHERE u.account=? AND r.user IS NULL ORDER BY u.email`, user.account) : [],
-        invitations: user.role === 'owner' ? query('SELECT email,role,expires FROM team_invites WHERE account=?', user.account) : [],
+        invitations: user.role === 'owner' ? query('SELECT i.email,COALESCE(w.role,i.role) AS role,i.expires FROM team_invites i LEFT JOIN invite_workspace_roles w ON w.token=i.token WHERE i.account=?', user.account) : [],
         states: query('SELECT kind,party,state FROM customer_states WHERE account=?', user.account),
         sessions: query(`SELECT s.token,s.expires,d.device,d.address,d.created FROM sessions s
           LEFT JOIN session_devices d ON d.token=s.token WHERE s.user=? ORDER BY s.expires DESC`, user.id)
@@ -174,24 +178,30 @@ export function management(db, { query, run, transaction, fail, required, now })
       if (action === 'invite') {
         const email = required(data.email, 'email').toLowerCase();
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail('Enter a valid email.');
-        if (!['operator','viewer'].includes(data.role)) fail('Choose operator or viewer.');
+        if (!assignableRoles.includes(data.role)) fail('Choose a supported team role.');
         if (query('SELECT id FROM users WHERE email=?', email).length) fail('Email already registered.', 409);
-        const token = randomBytes(32).toString('hex');
+        const token = randomBytes(32).toString('hex'),baseRole=['viewer','analyst'].includes(data.role)?'viewer':'operator';
+        const prior=query('SELECT token FROM team_invites WHERE account=? AND email=?',user.account,email)[0];if(prior)run('DELETE FROM invite_workspace_roles WHERE token=?',prior.token);
         run(`INSERT INTO team_invites VALUES (?, ?, ?, ?, ?) ON CONFLICT(account,email)
           DO UPDATE SET token=excluded.token,role=excluded.role,expires=excluded.expires`,
-          hash(token), user.account, email, data.role, Date.now() + 86400000);
+          hash(token), user.account, email, baseRole, Date.now() + 86400000);
+        if(!['operator','viewer'].includes(data.role))run('INSERT INTO invite_workspace_roles VALUES (?,?)',hash(token),data.role);
         return { token };
       }
       if (action === 'role') {
-        if (!['operator','viewer'].includes(data.role)) fail('Choose operator or viewer.');
+        if (!assignableRoles.includes(data.role)) fail('Choose a supported team role.');
         const [member] = query(`SELECT u.id,u.role FROM users u LEFT JOIN renter_users r ON r.user=u.id
           WHERE u.id=? AND u.account=? AND r.user IS NULL`, required(data.id, 'member'), user.account);
         if (!member) fail('Unknown team member.', 404);
         if (member.role === 'owner') fail('Use ownership transfer for an owner.');
-        run('UPDATE users SET role=? WHERE id=?', data.role, member.id);
+        run('UPDATE users SET role=? WHERE id=?', ['viewer','analyst'].includes(data.role)?'viewer':'operator', member.id);
+        run('DELETE FROM user_workspace_roles WHERE user=?',member.id);
+        if(!['operator','viewer'].includes(data.role))run('INSERT INTO user_workspace_roles VALUES (?,?)',member.id,data.role);
         run('DELETE FROM sessions WHERE user=?', member.id);
         return { saved: true };
       }
+      if(action==='remove'){const member=query('SELECT id,role FROM users WHERE id=? AND account=?',data.id,user.account)[0];if(!member)fail('Unknown team member.',404);if(member.role==='owner'||member.id===user.id)fail('Owners must transfer ownership; use Leave account for yourself.',409);run('INSERT OR IGNORE INTO platform_disabled_users VALUES (?)',member.id);run('DELETE FROM sessions WHERE user=?',member.id);return {disabled:true};}
+      if(action==='cancel-invite'){const invite=query('SELECT token FROM team_invites WHERE account=? AND email=?',user.account,data.email)[0];if(!invite)fail('Unknown invitation.',404);run('DELETE FROM invite_workspace_roles WHERE token=?',invite.token);run('DELETE FROM team_invites WHERE token=?',invite.token);return {canceled:true};}
       if (action === 'transfer') {
         password(user, data.current);
         return transaction(() => {

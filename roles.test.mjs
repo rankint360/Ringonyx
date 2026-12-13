@@ -1,0 +1,22 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {spawn,spawnSync} from 'node:child_process';import {once} from 'node:events';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
+test('workspace role matrix is enforced on the server, retains owner-only controls and revokes changed members',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'ringonyx-roles-')),password='Role-test-password-2026!',env={...process.env,NODE_ENV:'test',PORT:'0',RINGONYX_DB:join(dir,'roles.sqlite')};const provision=spawnSync(process.execPath,['server.mjs','--provision','owner@example.test','owner','--new','Roles'],{env,input:password,encoding:'utf8'});assert.equal(provision.status,0,provision.stderr);
+ const child=spawn(process.execPath,['server.mjs'],{env});let errors='';child.stderr.on('data',v=>errors+=v);t.after(async()=>{if(child.exitCode===null){const done=once(child,'exit');child.kill();await done;}rmSync(dir,{recursive:true,force:true});});const [startup]=await once(child.stdout,'data',{signal:AbortSignal.timeout(10000)}),origin=startup.toString().trim().split(' ').at(-1);
+ const api=async(cookie,path,data,status=200)=>{const r=await fetch(origin+'/api/'+path,{method:data?'POST':'GET',headers:cookie?{cookie}:{},body:data&&JSON.stringify(data)}),result=await r.json();assert.equal(r.status,status,JSON.stringify(result)+errors);return result;};const login=async email=>{const r=await fetch(origin+'/api/login',{method:'POST',body:JSON.stringify({email,password})});assert.equal(r.status,200,await r.text());return r.headers.get('set-cookie').split(';')[0];};
+ const owner=await login('owner@example.test'),members={};for(const role of ['admin','manager','analyst','finance','publisher-manager']){const email=role+'@example.test',invite=await api(owner,'management/invite',{email,role});await api(null,'team-accept',{token:invite.token,password});members[role]=await login(email);assert.equal((await api(members[role],'session')).workspaceRole,role);}
+ const site=await api(members.manager,'sites',{name:'Managed site',number:'+12145550400'},201);assert.ok(site.id);
+ for(const role of ['analyst','finance','publisher-manager'])await api(members[role],'sites',{name:'Forbidden',number:'+12145550401'},403);
+ for(const role of Object.keys(members))assert.equal((await api(members[role],'workspace-tools')).commerce.restricted,true);
+ for(const role of Object.keys(members))await api(members[role],'workspace-tools/commerce/trial',{plan:'individual'},403);
+ await api(members.manager,'management/invite',{email:'blocked@example.test',role:'admin'},403);await api(members.finance,'management/business',{name:'No',timezone:'UTC'},403);
+ await api(members.admin,'management/business',{name:'Admin configured',timezone:'UTC',terms:''});
+ await api(members.admin,'management/transfer',{id:'x',current:password},403);
+ await api(members.manager,'operations/key',{scope:'sites'},403);assert.ok((await api(members.admin,'operations/key',{scope:'sites'})).token);
+ await api(members.finance,'workspace-tools/lifecycle/schedule',{cadence:'weekly',day:1,net:30});await api(members.manager,'workspace-tools/lifecycle/schedule',{cadence:'weekly',day:1,net:30},403);
+ const publisher=await api(members['publisher-manager'],'network/publishers',{name:'Publisher',payout:100});await api(members['publisher-manager'],'network/pause',{kind:'publisher',party:publisher.id,paused:true});await api(members['publisher-manager'],'network/pause',{kind:'buyer',party:'foreign',paused:true},403);
+ await api(members.analyst,'application/bulk-calls',{calls:[],note:'',tags:[]},403);assert.ok(Array.isArray((await api(members.analyst,'reporting')).calls));
+ const team=(await api(owner,'management')).team,manager=team.find(u=>u.email==='manager@example.test');assert.equal(manager.workspace_role,'manager');
+ await api(owner,'management/role',{id:manager.id,role:'analyst'});await api(members.manager,'session',null,401);const changed=await login('manager@example.test');await api(changed,'sites',{name:'No',number:'+12145550402'},403);
+ const pending=await api(members.admin,'management/invite',{email:'cancel@example.test',role:'finance'});await api(members.admin,'management/cancel-invite',{email:'cancel@example.test'});await api(null,'team-accept',{token:pending.token,password},404);
+ const analyst=team.find(u=>u.email==='analyst@example.test');await api(members.admin,'management/remove',{id:analyst.id});await api(members.analyst,'session',null,401);
+});

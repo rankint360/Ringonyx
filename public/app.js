@@ -8,6 +8,16 @@ import {renderCallImport} from './call-import.js';
 import {renderFlows} from './flows.js';
 import {renderAlerts} from './alerts.js';
 import {renderScreening} from './screening.js';
+import {renderApplication} from './application.js';
+import {renderReporting} from './reporting.js';
+import {renderFinancialPages} from './financial-pages.js';
+import {renderOperationsPages} from './operations-pages.js';
+import {renderPhoneApp} from './phone-app.js';
+import {renderBranding} from './branding.js';
+import {permits} from './role-model.js';
+let activeRoleSession=null,permissionObserver=null;
+function restrictRoleUI(){const role=activeRoleSession?.workspaceRole;if(!role||['owner','operator','viewer'].includes(role))return;const formActions={'guided-setup':'application/setup','setup-bind':'application/setup-bind','onboarding-visibility':'application/onboarding','customer-contact':'application/contact','bulk-call-review':'application/bulk-calls','blocked-import':'application/blocked-list','screening-settings':'screening/settings','screening-list':'screening/list','screening-batch':'screening/batch','screening-check':'screening/check','screening-override':'screening/override','upload-flow-audio':'flow-audio','attach-call-flow':'flows/attach','simulate-call-flow':'flows/simulate','email-alert-preferences':'email-alerts'};for(const f of document.querySelectorAll('#dashboard form')){const action=f.dataset.action||formActions[f.id];if(action)f.hidden=!permits(role,action,{kind:f.elements.kind?.value});}const buttons={'save-call-flow':'flows/save','add-flow-step':'flows/save','remove-flow-step':'flows/save','screening-key':'operations/key','report-save':'management/report-view','report-view-delete':'management/delete-report-view'};for(const [id,action] of Object.entries(buttons)){const button=document.getElementById(id);if(button)button.hidden=!permits(role,action);}for(const button of document.querySelectorAll('[data-version],[data-audio],[data-phone]'))button.hidden=!permits(role,button.hasAttribute('data-phone')?'screening/list':'flows/save');}
+async function render(){permissionObserver?.disconnect();activeRoleSession=null;try{const brand=await request('public-brand');if(brand)applyPortalBrand(brand);await renderContent();}finally{restrictRoleUI();permissionObserver=new MutationObserver(restrictRoleUI);const dashboard=document.getElementById('dashboard');if(dashboard)permissionObserver.observe(dashboard,{childList:true,subtree:true});}}
 const app = document.querySelector('#app');
 const status = document.querySelector('#status');
 const portal = new URLSearchParams(location.search).get('token');
@@ -35,6 +45,8 @@ function history(calls, operator) {
       <tr><td colspan="7"><details><summary>Call details</summary>
       <p>${operator ? '<a href="/call?id=' + encodeURIComponent(call.id) + '">Open call record</a> · ' : ''}
         Call reference ${escape(call.id)} · ${escape(call.tracking_number || call.site_name)}</p>
+      ${call.qualification_reason?'<p>'+escape(call.qualification_reason)+'</p>':''}
+      ${operator&&call.disposition?'<p>Disposition: '+escape(call.disposition)+' · '+escape(call.operator_note||'')+' · '+escape(JSON.parse(call.operator_tags||'[]').join(', '))+'</p>':''}
       <p>${call.qualification_minimum == null ? 'No renter billing rule was assigned.' :
         'Agreed rate ' + money(call.agreed_rate) + ' · Minimum ' + call.qualification_minimum + ' seconds'}</p>
       <p>${call.invoice ? 'Invoice ' + escape(call.invoice) : 'No invoice line yet'} · Charge ${money(call.cents)}</p>
@@ -170,7 +182,7 @@ function renderNetwork(dashboard, data, canWrite) {
     '</section>' + networkInvoices(data.invoices) +
     '<section><h2>Network call ledger</h2>' + networkTable(data.calls) + '</section>';
 }
-async function render() {
+async function renderContent() {
   if (location.pathname==='/register') {
     app.innerHTML='<h1>Request a Ringonyx account</h1>'+form('Business details','register',
       field('name','Business name')+field('email','Email','type="email"')+
@@ -238,7 +250,7 @@ async function render() {
   }
   let session;
   try {
-    session = await request('session');
+    session = await request('session');activeRoleSession=session;
   } catch (error) {
     if (error.status !== 401) throw error;
     unmountConsole();
@@ -259,6 +271,12 @@ async function render() {
     <p>${escape(session.email)} · ${escape(session.role)}</p></div>
     <form id="sign-out"><button>Sign out</button></form></div>
     <p><a href="/app">Rentals and billing</a> · <a href="/activity">Activity</a> · <a href="/communications">Communications</a> · <a href="/network">Buyer and publisher network</a> · <a href="/leads">Web leads</a> · <a href="/analytics">Analytics</a> · <a href="/operations">Operations</a></p><div id="dashboard"></div>`;
+  if(await renderBranding({request,escape,session}))return;
+  if(await renderPhoneApp({request,escape,session}))return;
+  if(await renderOperationsPages({request,escape,session,money}))return;
+  if(await renderFinancialPages({request,escape,session,money}))return;
+  if(await renderReporting({request,escape,session,money}))return;
+  if(await renderApplication({request,escape,session,money}))return;
   if (await renderConsole({ request, escape, money, history, session })) return;
   if (await renderWorkbench({request,escape,session,form,field,select}))return;
   if(await renderIntegrationWorkbench({request,escape,session,form,field}))return;
@@ -470,7 +488,7 @@ function renderLeads(dashboard, sites, data, buyers, canWrite) {
 function applyPortalBrand(brand) {
   if (!brand) return;
   const header = document.querySelector('header .brand');
-  header.textContent = brand.name;
+  header.textContent = brand.name;if(brand.logo){const image=document.createElement('img');image.src=brand.logo;image.alt='';image.style.maxHeight='40px';image.style.maxWidth='180px';header.prepend(image);}if(brand.favicon)for(const link of document.querySelectorAll('link[rel="icon"],link[rel="apple-touch-icon"]'))link.href=brand.favicon;
   header.style.borderBottom = '3px solid ' + brand.accent;
   document.title = brand.name;
 }

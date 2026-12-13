@@ -1,7 +1,7 @@
 export async function renderFlows({request,escape:e,session,form,field,select}){
   if(!['/flows','/flows/audio'].includes(location.pathname))return false;
   const root=document.getElementById('dashboard'),state=await request('flows'),targets=(await request('routing-workbench')).targets,sites=await request('sites'),writable=['owner','operator'].includes(session.role),status=document.getElementById('status');
-  const nav='<nav class="settings-tabs"><a href="/handling">Routing rules</a><a href="/targets">Targets</a><a href="/flows">Call flows</a><a href="/flows/audio">Audio files</a><a href="/workspace-tools?tab=auctions">Live bidding</a><a href="/value-lists">Value lists</a></nav>';
+  const nav='<nav class="settings-tabs"><a href="/handling">Routing rules</a><a href="/targets">Targets</a><a href="/flows">Call flows</a><a href="/flows/audio">Audio files</a><a href="/rtb">Live bidding</a><a href="/value-lists">Value lists</a></nav>';
   const table=(headers,rows)=>'<div class="console-table"><table><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!rows.length?'<div class="console-empty">No records yet.</div>':'')+'</div>';
   root.innerHTML=nav;
   if(location.pathname==='/flows/audio'){

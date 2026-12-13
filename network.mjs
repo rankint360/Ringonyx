@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 export function network(db, { query, run, transaction, fail, required, whole, phone, now }) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS network_request_metrics(account TEXT NOT NULL REFERENCES accounts(id),kind TEXT NOT NULL,day TEXT NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(account,kind,day));
     CREATE TABLE IF NOT EXISTS buyers (
       id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id),
       name TEXT NOT NULL, destination TEXT NOT NULL, region TEXT NOT NULL,
@@ -249,6 +250,7 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
     if (!['price','predictive'].includes(strategy)) fail('Unknown routing strategy.');
     const [offer] = query('SELECT * FROM publisher_offers WHERE id=? AND account=?', offerId, account);
     if (!offer) fail('Unknown publisher offer.', 404);
+    const metricKind=bidOverrides?'auction':commit?'post':'ping';run('INSERT INTO network_request_metrics VALUES (?,?,?,1) ON CONFLICT(account,kind,day) DO UPDATE SET count=count+1',account,metricKind,now().slice(0,10));
     const reference = commit ? required(data.reference, 'call reference') : null;
     const [prior] = reference ? query('SELECT * FROM network_calls WHERE offer=? AND reference=?', offerId, reference) : [];
     if (prior) {

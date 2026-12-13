@@ -1,0 +1,37 @@
+# Application continuation — 2026-12-13
+
+This is an application checkpoint, not a statement that every CallVane capability is complete. The current page-by-page differences remain in [CALLVANE_PARITY.md](CALLVANE_PARITY.md).
+
+## Delivered application workflows
+
+- `/start`, `/setup/tenant`, `/setup/buyer`, `/setup/forward`: combined setup, customer contacts, target hours/coverage/caps, pricing preferences, recording preference, existing or deferred number registration, replay protection, rollback and later number assignment.
+- `/customers/contact`, `/calls/bulk`, `/blocklist`: contact details, atomic notes/tags/dispositions and normalized named block lists. Annotations never silently change charges.
+- `/reports`, `/settings/activity`: local/network reports, three grouping levels, column order, saved views, CSVs and server-filtered audit. Imported historical revenue does not become new revenue charges.
+- Team settings: admin, manager, analyst, finance and publisher-manager roles; server-side mutation guards, owner-only commerce/ownership, invitation cancellation, member disabling and role-change session revocation. Existing operator/viewer roles retain compatibility behavior.
+- `/numbers`, `/rtb`, `/insights`: recipient grouping, local quarantine actions, actual bidder evidence/counters, explicit place results and verified booking rates.
+- `/invoices`, `/invoice`, `/payouts`: invoice search/status, itemized print/PDF, CSVs, manual entries and publisher statement receipts. Preparing a manual statement never queues a money transfer. Paid statements cannot be voided.
+- `/settings/phone-app`: install manifest, network-only service worker, personal notification preferences, encrypted device subscriptions and native Web Push request encryption. The app never caches authenticated API data for offline use.
+- `/settings/branding`: bounded PNG/JPEG/WebP uploads, portal logo/favicon, email display name and exact DNS TXT proof for workspace-bound portal hostnames. Custom hosts cannot open customer dashboard or platform administration routes.
+- Overview now reflects saved onboarding visibility/progress, attention counts and recorded revenue/cost events.
+
+## Configuration still required for newly delivered transports
+
+Web Push uses the pinned `web-push` 4.0.0 package and its documented `generateRequestDetails` API: <https://github.com/web-push-libs/web-push>. Installation scripts were disabled; the package registry audit reported zero vulnerabilities at installation.
+
+Keep a stable VAPID key pair private. Set `RINGONYX_VAPID_PUBLIC_KEY` to the public key. Save `subject`, `publicKey` and `privateKey` in the existing encrypted native `push` connection. An actual browser endpoint hostname must also be in `RINGONYX_DELIVERY_HOSTS`, and the global delivery/worker switches must permit dispatch. Do not commit private keys or subscriptions. No such production configuration was performed in this session.
+
+Device endpoints and browser encryption/auth keys are encrypted with the existing vault key. Outbox payloads reference opaque device IDs. Push bodies contain generic incoming-call text and an authenticated call link, not caller phone/profile data. A 404/410 response disables the device. Queued incoming alerts expire after 90 seconds; push-service TTL is 60 seconds.
+
+Portal hostname verification checks `_ringonyx.HOST` for the exact displayed TXT value. Render custom-domain routing, DNS target and HTTPS certificate setup remain separate configuration steps. Uploaded logos/favicons are intentionally public. Branding does not change the configured verified email address.
+
+## Explicit application boundaries
+
+Buyer setup creates a buyer contract and local forwarding target; direct registered-number calls do not yet become network settlements. The established network call workflow remains the buyer billing path. Per-customer invoice cycle and booking-price fields are saved preferences; account-wide scheduling and explicit booking verification remain authoritative.
+
+PWA installation and browser push do not implement WebRTC media or live browser-to-phone fallback. Phone preferences are saved for that later executor. No microphone/notification permission, app installation or push subscription was activated during the browser checks.
+
+Native carrier execution, recurring collection/refunds/transfers, several CRM/ad transports, extended routing composition, migration breadth and final visual parity remain open. These are not all configuration-only tasks.
+
+## Validation
+
+Twenty-six automated tests passed. Coverage includes existing tenant/accounting/carrier boundaries plus new setup/qualification, role separation, reports, manual payouts, push encryption/expiry, branding ownership and sender validation. Browser checks covered local guided setup and persistence, saved grouping restoration, number management, bidding, phone app, branding, invoices, payouts and overview. All test account/customer data was fictional. No spending or saved changes occurred in CallVane.

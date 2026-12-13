@@ -5,6 +5,7 @@ export async function renderManagement({ request, escape: e, money, session, for
   const owner = session.role === 'owner';
   const writable = session.role !== 'viewer';
   const data = await request('management');
+  const application = await request('application');
   const section = (title, content) => '<section><h3>' + title + '</h3>' + content + '</section>';
   const options = (name, label, values) => '<label>' + label + '<select name="' + name + '">' +
     values.map(value => '<option value="' + value + '">' + value + '</option>').join('') + '</select></label>';
@@ -19,7 +20,7 @@ export async function renderManagement({ request, escape: e, money, session, for
     root.innerHTML = '<h1>Settings</h1>' + tabs([['General','/settings'],['Team','/settings?tab=team'],
       ['Billing','/settings?tab=billing'],['Integrations','/settings?tab=integrations'],['Your login','/settings?tab=login'],['Email alerts','/settings/email-alerts']]);
     if (tab === 'general') {
-      root.innerHTML += '<h2>Business settings</h2>' + (owner ? form('General', 'management/business',
+      root.innerHTML += '<nav class="settings-tabs"><a href="/settings">Business settings</a><a href="/settings/branding">Branding</a></nav><h2>Business settings</h2>' + (owner ? form('General', 'management/business',
         field('name', 'Name', 'value="' + e(session.workspace) + '"') +
         field('timezone', 'Time zone', 'value="' + e(data.business.timezone) + '"') +
         '<label>Alert terms<input name="terms" maxlength="1000" value="' + e(data.business.alert_terms) + '"></label>', 'Save business settings') :
@@ -32,18 +33,20 @@ export async function renderManagement({ request, escape: e, money, session, for
             field('confirm','Type LEAVE to confirm'),'Leave account'));
     } else if (tab === 'team') {
       root.innerHTML += '<h2>Team</h2>' + rows(['Name','Email','Role'], data.team.map(member =>
-        [e(member.name || '—'),e(member.email),e(member.role)]));
+        [e(member.name || '—'),e(member.email),e(member.role==='owner'?'owner':member.workspace_role||member.role)+(member.two_factor?' - 2FA on':' - 2FA off')]));
       if (owner) root.innerHTML += form('Invite teammate', 'management/invite', field('email', 'Email', 'type="email"') +
-        options('role', 'Role', ['operator','viewer']), 'Create invitation') +
-        section('Roles', '<p>Owners manage the workspace and team. Operators manage calls and customers. Viewers have read access.</p>') +
+        options('role', 'Role', ['admin','manager','analyst','finance','publisher-manager','operator','viewer']), 'Create invitation') +
+        section('Roles', '<p>Admin: setup, money, team and integrations. Manager: setup, routing and publishers. Analyst: read only. Finance: invoices, disputes and payouts. Publisher manager: publishers and offers. Plan/wallet and ownership remain owner-only. Operator/viewer are legacy compatibility roles.</p>') +
         form('Change teammate role', 'management/role', select('id','Team member',data.team.filter(member => member.role !== 'owner'),'id','email') +
-          options('role','Role',['operator','viewer']), 'Save role') +
+          options('role','Role',['admin','manager','analyst','finance','publisher-manager','operator','viewer']), 'Save role') +
+        form('Remove teammate','management/remove',select('id','Team member',data.team.filter(member=>member.role!=='owner'&&member.email!==session.email),'id','email'),'Disable member')+
+        form('Cancel invitation','management/cancel-invite',field('email','Invitation email','type="email"'),'Cancel invitation')+
         form('Transfer ownership', 'management/transfer', select('id','New owner',data.team.filter(member => member.email !== session.email),'id','email') +
           field('current','Your password','type="password" autocomplete="current-password"'), 'Transfer ownership') +
         section('Pending invitations', rows(['Email','Role','Expires'],data.invitations.map(invite =>
           [e(invite.email),e(invite.role),e(new Date(invite.expires).toLocaleString())])));
     } else if (tab === 'login') {
-      root.innerHTML += '<h2>Your login</h2>' + form('Your details','management/profile',
+      root.innerHTML += '<nav class="settings-tabs"><a href="/settings?tab=login">Your login</a><a href="/settings/phone-app">Phone app</a></nav><h2>Your login</h2>' + form('Your details','management/profile',
         field('name','Name','value="' + e(data.name) + '"') + '<p>' + e(data.email) + '</p>', 'Save name') +
         form('Password','management/password',field('current','Current password','type="password" autocomplete="current-password"') +
           field('password','New password','type="password" minlength="14" autocomplete="new-password"') +
@@ -94,7 +97,7 @@ export async function renderManagement({ request, escape: e, money, session, for
     const customers = kind === 'renter' ? renters : network.buyers;
     const getState = id => data.states.find(state => state.kind === kind && state.party === id)?.state ||
       (kind === 'buyer' && network.pauses.some(pause => pause.kind === 'buyer' && pause.party === id) ? 'paused' : 'active');
-    root.innerHTML = '<h1>' + (kind === 'renter' ? 'Tenants / Renters' : 'Buyers') + '</h1>' +
+    root.innerHTML = '<div class="console-toolbar"><a class="console-button" href="/setup/'+(kind==='renter'?'tenant':'buyer')+'">Guided setup</a></div><h1>' + (kind === 'renter' ? 'Tenants / Renters' : 'Buyers') + '</h1>' +
       '<div class="console-toolbar"><input id="customer-search" placeholder="Search by name or phone" aria-label="Search customers">' +
       '<select id="customer-status" aria-label="Customer status"><option value="">All</option><option>active</option><option>paused</option><option>archived</option></select></div>' +
       '<section id="customer-list"></section>' +
@@ -109,9 +112,9 @@ export async function renderManagement({ request, escape: e, money, session, for
     const draw = () => {
       const search = document.querySelector('#customer-search').value.toLowerCase();
       const status = document.querySelector('#customer-status').value;
-      document.querySelector('#customer-list').innerHTML = rows(['Business','Phone','Status'],customers.filter(customer =>
-        (customer.name + customer.destination).toLowerCase().includes(search) && (!status || getState(customer.id) === status))
-        .map(customer => [e(customer.name),e(customer.destination),e(getState(customer.id))]));
+      document.querySelector('#customer-list').innerHTML = rows(['Business','Phone','Contact','Status','Details'],customers.filter(customer =>
+        (customer.name + customer.destination + JSON.stringify(application.contacts.find(c=>c.party===customer.id&&c.kind===kind)||{})).toLowerCase().includes(search) && (!status || getState(customer.id) === status))
+        .map(customer => {const contact=application.contacts.find(c=>c.party===customer.id&&c.kind===kind);return [e(customer.name),e(customer.destination),e([contact?.contact,contact?.email].filter(Boolean).join(' - ')),e(getState(customer.id)),'<a href="/customers/contact?kind='+kind+'&id='+e(customer.id)+'">Contact details</a>'];}));
     };
     document.querySelector('#customer-search').oninput = draw;
     document.querySelector('#customer-status').onchange = draw;
@@ -121,7 +124,7 @@ export async function renderManagement({ request, escape: e, money, session, for
     const menus = await request('routing/menu');
     const tab = new URLSearchParams(location.search).get('tab') || 'rules';
     root.innerHTML = tabs([['Routing rules','/handling'],['Targets','/handling?tab=targets'],['Call flows','/flows'],
-      ['Reusable targets','/targets'],['Target groups','/targets/groups'],['Live bidding','/workspace-tools?tab=auctions'],['TCPA Shield','/tcpa'],['Blocked callers','/handling?tab=lists'],['Value lists','/value-lists']]) + '<h1>Call handling</h1>';
+      ['Reusable targets','/targets'],['Target groups','/targets/groups'],['Live bidding','/rtb'],['TCPA Shield','/tcpa'],['Blocked callers','/blocklist'],['Value lists','/value-lists']]) + '<h1>Call handling</h1>';
     if (tab === 'lists') root.innerHTML += section('Caller lists',rows(['List','Number','Action'],data.callerLists.map(row =>
       [e(row.list),e(row.value),row.blocked ? 'Blocked in simulator' : 'Listed']))) +
       (owner ? form('Manage caller list','management/caller-list',field('list','List name') +

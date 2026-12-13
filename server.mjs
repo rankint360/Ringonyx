@@ -11,6 +11,11 @@ import {callImport} from './call-import.mjs';
 import {flows} from './flows.mjs';
 import {emailAlerts} from './alerts.mjs';
 import {screening} from './screening.mjs';
+import {application} from './application.mjs';
+import {workspaceRoles} from './roles.mjs';
+import {financeWorkbench} from './finance-workbench.mjs';
+import {phoneApp} from './phone-app.mjs';
+import {branding} from './branding.mjs';
 import { recovery } from './recovery.mjs';
 import { registration } from './registration.mjs';
 import { numberWorkflows } from './number-workflows.mjs';
@@ -101,7 +106,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/dates.js', '/console.css',
+const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -116,11 +121,12 @@ const routes = {
     FROM sites s LEFT JOIN voice_numbers v ON v.site=s.id WHERE s.account=? ORDER BY s.name`,
   renters: 'SELECT id, name, destination, portal FROM renters WHERE account=? ORDER BY name',
   assignments: 'SELECT a.* FROM assignments a JOIN sites s ON s.id=a.site WHERE s.account=? ORDER BY a.started DESC',
-  calls: `SELECT c.*, s.name AS site_name, r.name AS renter_name,
+  calls: `SELECT c.*, s.name AS site_name,s.number AS site_number, r.name AS renter_name,(SELECT COUNT(*) FROM booking_charges b WHERE b.call=c.id) AS bookings,
     COALESCE(ch.cents, 0) AS cents, a.minimum AS qualification_minimum, a.rate AS agreed_rate,
     il.invoice, cc.sid IS NOT NULL AS carrier, ca.campaign, ca.number AS tracking_number,
     sr.destination AS simulated_destination, sr.menu_status AS simulated_menu_status, sr.steps AS routing_steps,
     cx.caller AS caller_number,cx.zip AS caller_zip,ci.source AS imported_from,ci.external_id AS imported_reference,ci.revenue AS historical_revenue,
+    rc.state AS caller_state,qa.reason AS qualification_reason,qa.duplicate_of,an.disposition,an.note AS operator_note,an.tags AS operator_tags,
     fe.revision AS flow_revision,fe.trace AS flow_trace,fe.terminal AS flow_terminal,gd.decision AS group_decision,
     rd.disclosure AS simulated_disclosure, rd.decision AS simulated_recording_decision
     FROM calls c JOIN sites s ON s.id=c.site
@@ -130,6 +136,8 @@ const routes = {
     LEFT JOIN carrier_calls cc ON cc.call=c.id
     LEFT JOIN call_attribution ca ON ca.call=c.id LEFT JOIN simulated_routes sr ON sr.call=c.id
     LEFT JOIN call_context cx ON cx.call=c.id
+    LEFT JOIN call_report_context rc ON rc.call=c.id
+    LEFT JOIN call_qualification_evidence qa ON qa.call=c.id LEFT JOIN call_annotations an ON an.call=c.id
     LEFT JOIN flow_evidence fe ON fe.call=c.id LEFT JOIN group_call_details gd ON gd.call=c.id
     LEFT JOIN simulated_recording_decisions rd ON rd.call=c.id`
 };
@@ -268,6 +276,7 @@ function simulate(site, source, account, data) {
   if(!destination)alertJobs.event(account,{id:'routing-warning:'+id,type:'workspace.warning',call:{id}});
   workbench.snapshot(account,id,destination,decision);
   run('INSERT INTO call_context VALUES (?,?,?)',id,data.caller ? phone(data.caller):'',typeof data.zip==='string'?data.zip:'');
+  applicationJobs.snapshot(id,account,data);if(destination)phoneJobs.incoming(account,id);
   const recording = comms.simulateRecording(id, site.id, destination, data.recordingConsent);
   return { id, destination, recording };
 }
@@ -298,6 +307,7 @@ function arrive(site, source, live = false, context = {}) {
     assignment?.id ?? null, source, now(), assignment ? 'pending' : 'unrouted');
   const caller=typeof context.caller==='string' && /^\+[1-9]\d{7,14}$/.test(context.caller) ? context.caller:'';
   run('INSERT INTO call_context VALUES (?,?,?)',id,caller,'');
+  const account=query('SELECT account FROM sites WHERE id=?',site.id)[0].account;applicationJobs.snapshot(id,account,context);if(assignment)phoneJobs.incoming(account,id);
   return { id, destination: assignment?.destination ?? null };
 }
 function complete(id, data, account) {
@@ -309,7 +319,8 @@ function complete(id, data, account) {
   if (!call) fail('Unknown call', 404);
   if (call.outcome === data.outcome && call.duration === duration) return { cents: call.cents };
   if (call.outcome !== 'pending') fail('Call cannot be finalized', 409);
-  const cents = call.assignment && data.outcome === 'answered' && duration >= call.minimum ? call.rate : 0;
+  const qualification=applicationJobs.qualification({...call,outcome:data.outcome,duration},account);
+  const cents = qualification.billable ? call.rate : 0;
   run('UPDATE calls SET outcome=?, duration=? WHERE id=?', data.outcome, duration, id);
   run('INSERT INTO call_completion_times VALUES (?, ?)', id, now());
   if (cents) run('INSERT INTO charges VALUES (?, ?)', id, cents);
@@ -350,13 +361,16 @@ const ops = operations(db, { query, run, transaction, required, fail, now, addSi
   },
   readSites: account => query(routes.sites, account),
   campaigns: account => insights.report(account).campaigns });
+const permissions=workspaceRoles(db,{query,run,fail});
 const manager = management(db, { query, run, transaction, required, fail, now });
 const shop = commerce(db, { query, run, transaction, required, whole, fail, now });
 const deliveries = delivery(db, { query, run, transaction, required, fail, now },{onResult(result,account) {
   const table=result.type==='carrier'?'carrier_requests':result.type==='bid'?'auctions':'intelligence_requests';
   if (!query('SELECT id FROM '+table+' WHERE id=? AND account=?',result.request,account).length) fail('Unknown provider request.',404);
   return result.type==='carrier'?numbers.event(result):result.type==='bid'?bidAuctions.event(result):intelligenceJobs.event(result);
-},recording:(account,id)=>life.recording(account,id)});
+},recording:(account,id)=>life.recording(account,id),phoneSubscription:(account,id)=>phoneJobs.subscription(account,id),expirePush:(account,id)=>phoneJobs.expire(account,id),emailBrand:account=>brandJobs.public(account)});
+const brandJobs=branding(db,{query,run,transaction,required,fail,now},{reservedHosts:[adminHost,process.env.RINGONYX_PUBLIC_HOST,process.env.RINGONYX_APP_HOST].filter(Boolean)});
+const phoneJobs=phoneApp(db,{query,run,transaction,required,fail,now,deliveries});
 const alertJobs=emailAlerts(db,{query,run,transaction,fail,now,deliveries});
 const pixels=trackingPixels(db,{query,run,transaction,required,fail,now,deliveries});
 const historyImports=callImport(db,{query,run,transaction,required,fail,now});
@@ -370,6 +384,8 @@ const life = lifecycle(db, { query, run, transaction, required, whole, fail, now
 const numbers = numberWorkflows(db,{query,run,transaction,required,whole,fail,now,shop,deliveries,addSite,
   enable:(site,source)=>enableNumber(db,site,source)});
 const intelligenceJobs=intelligence(db,{query,run,transaction,required,whole,fail,now,deliveries,shop,invoices,life});
+const financeJobs=financeWorkbench(db,{query,run,transaction,required,fail,now,invoices,exchange,life});
+const applicationJobs=application(db,{query,run,transaction,required,whole,phone,fail,now,write,shop,exchange,invoices,workbench,comms});
 const bidAuctions=auctions(db,{query,run,transaction,required,whole,fail,now,deliveries,exchange});
 if (process.argv[2] === '--maintenance') {
   alertJobs.schedule();
@@ -411,12 +427,12 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
 }
 const pageAliases={
   '/dashboard':'/overview','/sites':'/websites','/clients':'/renters','/routing':'/handling',
-  '/wallet':'/workspace-tools?tab=commerce','/rtb':'/workspace-tools?tab=auctions',
-  '/blocklist':'/handling?tab=lists',
+  '/wallet':'/workspace-tools?tab=commerce',
+
   '/numbers/buy':'/workspace-tools?tab=numbers','/numbers/port':'/workspace-tools?tab=numbers',
-  '/payouts':'/invoices?tab=payouts','/disputes':'/invoices?tab=disputes',
+'/disputes':'/invoices?tab=disputes',
   '/settings/account':'/settings','/settings/team':'/settings?tab=team',
-  '/settings/activity':'/activity','/settings/security':'/settings?tab=login',
+  '/settings/security':'/settings?tab=login',
   '/settings/plan':'/settings?tab=billing','/settings/payments':'/invoices',
   '/settings/integrations':'/settings?tab=integrations','/settings/developers':'/operations'
 };
@@ -425,6 +441,31 @@ const assets = {
   '/alerts.js':['alerts.js','text/javascript'],
   '/tcpa':['index.html','text/html'],
   '/screening.js':['screening.js','text/javascript'],
+  '/start':['index.html','text/html'],
+  '/setup/tenant':['index.html','text/html'],
+  '/setup/buyer':['index.html','text/html'],
+  '/setup/forward':['index.html','text/html'],
+  '/calls/bulk':['index.html','text/html'],
+  '/customers/contact':['index.html','text/html'],
+  '/application.js':['application.js','text/javascript'],
+  '/reporting.js':['reporting.js','text/javascript'],
+  '/reporting-model.js':['reporting-model.js','text/javascript'],
+  '/role-model.js':['role-model.js','text/javascript'],
+  '/financial-pages.js':['financial-pages.js','text/javascript'],
+  '/rtb':['index.html','text/html'],
+  '/operations-pages.js':['operations-pages.js','text/javascript'],
+  '/settings/branding':['index.html','text/html'],
+  '/branding.js':['branding.js','text/javascript'],
+  '/settings/phone-app':['index.html','text/html'],
+  '/phone-app.js':['phone-app.js','text/javascript'],
+  '/phone-sw.js':['phone-sw.js','text/javascript'],
+  '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'],
+  '/brand/favicons/favicon-192.png':['brand/favicons/favicon-192.png','image/png'],
+  '/brand/favicons/favicon-512.png':['brand/favicons/favicon-512.png','image/png'],
+  '/invoice':['index.html','text/html'],
+  '/payouts':['index.html','text/html'],
+  '/settings/activity':['index.html','text/html'],
+  '/blocklist':['index.html','text/html'],
   '/flows':['index.html','text/html'],
   '/flows/audio':['index.html','text/html'],
   '/flows.js':['flows.js','text/javascript'],
@@ -503,6 +544,10 @@ const server = createServer(async (req, res) => {
   try {
     const { pathname } = new URL(req.url, 'http://localhost');
     const adminOrigin = Boolean(adminHost && req.headers.host?.toLowerCase().replace(/:\d+$/, '') === adminHost);
+    const portalDomain=brandJobs.bound(req.headers.host);
+    if(portalDomain){const staticAsset=Object.hasOwn(assets,pathname)&&assets[pathname][0]!=='index.html';if(pathname==='/'&&['GET','HEAD'].includes(req.method)){res.writeHead(302,{Location:'/portal'});return res.end();}if(!staticAsset&&!['/portal','/partner','/health','/api/public-brand','/api/login','/api/logout','/api/session','/api/renter-portal'].includes(pathname)&&!/^\/(?:brand-assets\/|api\/(?:portal\/|portal-audio\/|renter-audio\/|network-portal\/))/.test(pathname))fail('Unknown portal endpoint.',404);}
+    if(req.method==='GET'&&pathname==='/api/public-brand')return json(portalDomain?brandJobs.public(portalDomain.account):null);
+    const brandAsset=/^\/brand-assets\/([\w-]+)\/(logo|favicon)$/.exec(pathname);if(req.method==='GET'&&brandAsset){const asset=brandJobs.asset(brandAsset[1],brandAsset[2]);res.writeHead(200,{'Content-Type':asset.mime,'Content-Length':asset.bytes.length,'Content-Security-Policy':"default-src 'none'"});return res.end(Buffer.from(asset.bytes));}
     if ((!adminOrigin && ['/admin', '/api/admin'].includes(pathname)) ||
         (adminOrigin && pathname !== '/' && pathname !== '/health' && !adminPaths.has(pathname))) {
       fail('Unknown endpoint', 404);
@@ -576,6 +621,7 @@ const server = createServer(async (req, res) => {
     if (req.method==='GET' && (portalAudio || renterAudio)) {
       const renter=portalAudio ? query('SELECT id FROM renters WHERE portal=?',portalAudio[1])[0]?.id : access.session(req)?.renter;
       if (!renter) fail('Renter access required.',401);
+      if(portalDomain&&query('SELECT account FROM renters WHERE id=?',renter)[0]?.account!==portalDomain.account)fail('Recording not found.',404);
       const row=life.renterRecording(renter,portalAudio ? portalAudio[2]:renterAudio[1]);
       res.writeHead(200,{'Content-Type':row.mime,'Content-Length':row.bytes.length});
       return res.end(Buffer.from(row.bytes));
@@ -596,7 +642,8 @@ const server = createServer(async (req, res) => {
       const result = exchange.portal(partner[1], partner[2]);
       const table = partner[1] === 'buyer' ? 'buyers' : 'publisher_offers';
       const [workspace] = query('SELECT account FROM ' + table + ' WHERE token=?', partner[2]);
-      result.brand = ops.brand(workspace.account);
+      if(portalDomain&&workspace.account!==portalDomain.account)fail('Portal not found.',404);
+      result.brand = brandJobs.public(workspace.account);
       if (partner[1] === 'buyer') result.leads = leads.buyerInbox(partner[2]);
       return json(result);
     }
@@ -613,21 +660,22 @@ const server = createServer(async (req, res) => {
       if (!portal && !renterId) fail('Sign in as a renter to continue.', 401);
       const [renter] = portal ? query('SELECT id, name, account FROM renters WHERE portal=?', portal[1])
         : query('SELECT id, name, account FROM renters WHERE id=?', renterId);
-      if (!renter) fail('Portal link not found', 404);
+      if (!renter||portalDomain&&renter.account!==portalDomain.account) fail('Portal link not found', 404);
       const calls = query(routes.calls + ' WHERE a.renter=? AND s.account=? ORDER BY c.created DESC', renter.id, renter.account);
-      for (const call of calls)for(const key of ['routing_steps','flow_trace','flow_revision','flow_terminal','group_decision'])delete call[key];
-      return json({ renter: renter.name, brand: ops.brand(renter.account), invoices: invoices.forRenter(renter.id), calls, recordings:life.forRenter(renter.id) });
+      for (const call of calls)for(const key of ['routing_steps','flow_trace','flow_revision','flow_terminal','group_decision','operator_note','operator_tags','disposition'])delete call[key];
+      return json({ renter: renter.name, brand: brandJobs.public(renter.account), invoices: invoices.forRenter(renter.id), calls, recordings:life.forRenter(renter.id) });
     }
     if (req.method === 'POST' && pathname === '/api/login') {
-      return json(access.login(req, res, await body(req), fail, adminOrigin ? isAdmin : undefined));
+      return json(access.login(req, res, await body(req), fail, adminOrigin ? isAdmin : portalDomain?candidate=>candidate.account===portalDomain.account:undefined));
     }
     if (req.method === 'POST' && pathname === '/api/logout') {
       access.logout(req, res);
       return json({ signedOut: true });
     }
-    const user = access.session(req) || (localKey && req.headers['x-ringonyx-operator'] === localKey
+    let user = access.session(req) || (localKey && req.headers['x-ringonyx-operator'] === localKey
       ? { account: 'legacy', role: 'owner', workspace: 'Original workspace' } : null);
     if (!user) fail('Sign in to continue.', 401);
+    if(portalDomain&&user.account!==portalDomain.account)fail('Unknown portal account.',403);
     if (pathname === '/api/admin') {
       if (!isAdmin(user)) fail('Platform administrator access required.', 403);
       if (req.method === 'GET') return json({
@@ -685,27 +733,44 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'GET' && pathname === '/api/session') {
       if (adminOrigin && !isAdmin(user)) fail('Platform administrator access required.', 403);
-      return json({ email: user.email, role: user.renter ? 'renter' : user.role, workspace: user.workspace });
+      return json({email:user.email,role:user.renter?'renter':user.role,workspace:user.workspace,...(!user.renter?permissions.session(user):{})});
     }
+    permissions.guard(user,req.method,pathname);
+    user=permissions.project(user,req.method,pathname);
+    if(req.method==='GET'&&pathname==='/api/team-roles')return json({roles:permissions.model,assignable:permissions.assignableRoles});
     if (!user.renter && pathname === '/api/management' && req.method === 'GET') return json(manager.read(user));
     if (!user.renter && req.method === 'POST' && pathname.startsWith('/api/management/')) {
       const result = manager.write(user, pathname.slice('/api/management/'.length), await body(req));
       ops.audit(user, pathname);
       return json(result);
     }
+    if(!user.renter&&pathname==='/api/phone-app'&&req.method==='GET')return json(phoneJobs.read(user));
+    if(!user.renter&&pathname.startsWith('/api/phone-app/')&&req.method==='POST')return json(phoneJobs.write(user,pathname.slice('/api/phone-app/'.length),await body(req)));
     if(!user.renter&&pathname==='/api/email-alerts'){
       if(req.method==='GET')return json(alertJobs.read(user));
       if(req.method==='POST')return json(alertJobs.save(user,await body(req)));
     }
     if (req.method === 'POST' && user.role === 'viewer') fail('This account has read-only access.', 403);
     if (user.renter) fail('Use your renter portal.', 403);
+    if(req.method==='GET'&&pathname==='/api/branding')return json(permissions.model[permissions.role(user)]?.includes('settings')?brandJobs.read(user.account):{brand:brandJobs.public(user.account),assets:[],domains:[]});
+    if(req.method==='PUT'&&pathname==='/api/branding/upload'){const bytes=await readBodyBytes(req,2*1024*1024);return json(brandJobs.upload(user,new URL(req.url,'http://localhost').searchParams.get('kind'),String(req.headers['content-type']||'').split(';')[0],bytes));}
+    if(req.method==='POST'&&pathname.startsWith('/api/branding/'))return json(await brandJobs.write(user,pathname.slice('/api/branding/'.length),await body(req)));
+    if(req.method==='GET'&&pathname==='/api/overview')return json({setup:applicationJobs.read(user.account),invoices:[...invoices.list(user.account),...exchange.list(user.account,'viewer').invoices],openDisputes:query('SELECT COUNT(*) AS count FROM invoice_disputes d JOIN invoices i ON i.id=d.invoice WHERE i.account=? AND d.resolved IS NULL',user.account)[0].count+query('SELECT COUNT(*) AS count FROM network_invoice_disputes d JOIN network_invoices i ON i.id=d.invoice JOIN buyers b ON b.id=i.buyer WHERE b.account=? AND d.resolved IS NULL',user.account)[0].count,fullTargets:workbench.status(user.account).filter(t=>t.reasons.some(r=>r.includes('limit reached'))).length,money:query(`SELECT c.created,ch.cents AS revenue,0 AS payout FROM charges ch JOIN calls c ON c.id=ch.call JOIN sites s ON s.id=c.site WHERE s.account=? UNION ALL SELECT created,revenue,payout FROM network_calls WHERE account=? UNION ALL SELECT created,cents,0 FROM booking_charges WHERE account=? UNION ALL SELECT i.created,r.cents,0 FROM invoice_rent r JOIN invoices i ON i.id=r.invoice WHERE i.account=?`,user.account,user.account,user.account,user.account),costs:query('SELECT created,cents FROM usage_events WHERE account=?',user.account)});
     if (req.method === 'GET' && pathname === '/api/workspace-tools') {
-      return json({ commerce:shop.read(user.account), delivery:deliveries.read(user.account),
+      return json({ commerce:permissions.role(user)==='owner'?shop.read(user.account):{restricted:true}, delivery:deliveries.read(user.account),
         lifecycle:life.read(user.account), policies:policies.list(user.account),
         revisions:routingPlans.revisions(user.account),numbers:numbers.read(user.account),intelligence:intelligenceJobs.read(user.account),
         auctions:bidAuctions.read(user.account) });
     }
     if(req.method==='GET'&&pathname==='/api/routing-workbench')return json(workbench.read(user.account));
+    if(req.method==='GET'&&pathname==='/api/finance-workbench')return json(financeJobs.read(user.account));
+    if(req.method==='POST'&&pathname.startsWith('/api/finance-workbench/')){const result=financeJobs.write(user,pathname.slice('/api/finance-workbench/'.length),await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/number-overview')return json(query(`SELECT s.*,COALESCE(m.quarantined,0) AS quarantined,COALESCE(m.monthly_cents,0) AS monthly_cents,r.name AS renter_name,COALESCE((SELECT b.name FROM setup_projects p JOIN buyers b ON b.id=p.party WHERE p.site=s.id AND p.kind='buyer' ORDER BY p.created DESC LIMIT 1),'') AS buyer_name,(SELECT group_concat(label,', ') FROM site_routes WHERE site=s.id) AS phones,(SELECT MAX(created) FROM calls WHERE site=s.id) AS last_call,(SELECT COUNT(*) FROM calls WHERE site=s.id AND created>=?) AS recent_calls,(SELECT COUNT(*) FROM inbound_messages WHERE site=s.id) AS texts,(SELECT g.name FROM site_target_groups l JOIN target_groups g ON g.id=l.group_id WHERE l.site=s.id) AS target_group,(SELECT f.name FROM site_flows l JOIN call_flows f ON f.id=l.flow WHERE l.site=s.id) AS flow FROM sites s LEFT JOIN number_management m ON m.site=s.id LEFT JOIN assignments a ON a.site=s.id AND a.ended IS NULL LEFT JOIN renters r ON r.id=a.renter WHERE s.account=? ORDER BY s.name`,new Date(Date.now()-30*86400000).toISOString(),user.account));
+    if(req.method==='GET'&&pathname==='/api/rtb-metrics')return json({requests:query('SELECT kind,day,count FROM network_request_metrics WHERE account=? ORDER BY day DESC',user.account),auctions:bidAuctions.read(user.account),targets:query(`SELECT t.auction,t.buyer,b.name,r.cents,r.timely,j.state,j.error FROM auction_targets t JOIN auctions a ON a.id=t.auction JOIN buyers b ON b.id=t.buyer LEFT JOIN auction_bids r ON r.auction=t.auction AND r.buyer=t.buyer LEFT JOIN delivery_jobs j ON j.reference=t.auction || ':' || t.buyer AND j.provider='bidding' AND j.account=a.account WHERE a.account=? ORDER BY a.created DESC LIMIT 5000`,user.account)});
+    if(req.method==='GET'&&pathname==='/api/reporting')return json({calls:query(routes.calls+' WHERE s.account=? ORDER BY c.created DESC',user.account),network:exchange.list(user.account,'viewer').calls,costs:query('SELECT created,cents,kind FROM usage_events WHERE account=?',user.account)});
+    if(req.method==='GET'&&pathname==='/api/audit'){const params=new URL(req.url,'http://localhost').searchParams,actor=(params.get('actor')||'').slice(0,100),operation=(params.get('operation')||'').slice(0,100),from=params.get('from')||'0000-01-01',through=params.get('through')||'9999-12-31';if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(through)||from>through)fail('Choose valid audit dates.');return json(query('SELECT id,actor,operation,created FROM workspace_audit WHERE account=? AND instr(lower(actor),lower(?))>0 AND instr(lower(operation),lower(?))>0 AND substr(created,1,10)>=? AND substr(created,1,10)<=? ORDER BY created DESC,id LIMIT 1000',user.account,actor,operation,from,through));}
+    if(req.method==='GET'&&pathname==='/api/application')return json(applicationJobs.read(user.account));
+    if(req.method==='POST'&&pathname.startsWith('/api/application/')){const result=applicationJobs.write(user,pathname.slice('/api/application/'.length),await body(req,2500000));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/screening')return json(screeningJobs.read(user.account));
     if(req.method==='GET'&&pathname==='/api/screening/batch'){const id=new URL(req.url,'http://localhost').searchParams.get('id');return json(screeningJobs.batch(user.account,id));}
     if(req.method==='POST'&&pathname.startsWith('/api/screening/')){const result=screeningJobs.write(user,pathname.slice('/api/screening/'.length),await body(req,6000000));ops.audit(user,pathname);return json(result);}
@@ -941,6 +1006,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && pathname.startsWith('/api/network/')) {
       const action=pathname.slice('/api/network/'.length);
       const data=await body(req);
+      permissions.guard(user,req.method,pathname,data);
       if (action==='buyers') shop.check(user.account,'partners');
       if (action==='publishers') shop.check(user.account,'publishers');
       if (action==='invoice-entry') life.guard(user.account,'buyer',data.invoice);
