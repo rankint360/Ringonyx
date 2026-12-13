@@ -13,3 +13,15 @@ References
 - https://telnyx.com/products/phone-numbers
 - https://github.com/team-telnyx/telnyx-node/blob/master/src/resources/available-phone-numbers.ts
 - https://github.com/team-telnyx/telnyx-node/blob/master/src/resources/shared.ts
+
+
+## Native inbound messaging application code (2026-12-13)
+
+2026-12-13 Telnyx messaging continuation adds authenticated inbound SMS/MMS-metadata intake at /webhooks/telnyx/messages, raw-body Ed25519 verification with five-minute timestamp tolerance, exact workspace/profile binding, event/message duplicate/conflict protection and inbox refresh/status. It requires explicitly enabled native carrier credentials plus inboundMessaging/publicKey/messagingProfileId; existing production configuration remains unchanged. Outbound SMS, automatic forwarding, media downloads, Telnyx voice/purchase/port execution remain open. Thirty-two local tests passed, with signed fixtures only and no outbound job or provider request.
+
+Deferred configuration: the existing encrypted native carrier JSON may additionally contain `inboundMessaging: true`, `publicKey` (Telnyx base64 Ed25519 public key) and `messagingProfileId`. The carrier connection must be enabled. Register the HTTPS webhook `/webhooks/telnyx/messages` in the matching Telnyx messaging profile only after configuration review. No endpoint, credentials, profile or switch was changed by this build. The adapter responds to `message.received` only; outbound status events are not yet processed. MMS stores content-type metadata and a placeholder, never downloads remote files. No outgoing text or forwarding job is queued.
+
+References checked for this implementation:
+
+- https://developers.telnyx.com/docs/messaging/messages/receiving-webhooks
+- https://support.telnyx.com/en/articles/4334722-how-to-leverage-webhooks

@@ -246,9 +246,10 @@ export async function renderConsole({ request, escape: e, money, history, sessio
   } else {
     const data = await request('communications');
     if (path === '/messages') {
-      dashboard.innerHTML = title('Messages', 'Messages received in the local inbox') +
+      const carrierStatus=await request('messaging-status');
+      dashboard.innerHTML = title('Messages', carrierStatus.telnyxConfigured?'Telnyx inbound messaging configured. Inbox refreshes every 5 seconds while visible.':'Telnyx inbound messaging is not configured. Stored and simulated messages remain available.') +
         panel('<div class="console-toolbar"><input id="message-search" placeholder="Search texts or phone numbers" aria-label="Search messages">' +
-          '<label><input type="checkbox" id="codes"> Codes only</label></div><div id="message-results"></div>');
+          '<label><input type="checkbox" id="codes"> Codes only</label><button type="button" id="refresh-messages">Refresh</button></div><div id="message-results"></div>');
       const draw = () => {
         const search = document.querySelector('#message-search').value.toLowerCase();
         const codes = document.querySelector('#codes').checked;
@@ -259,6 +260,8 @@ export async function renderConsole({ request, escape: e, money, history, sessio
       };
       document.querySelector('#message-search').oninput = draw;
       document.querySelector('#codes').onchange = draw;
+      const refresh=async()=>{if(location.pathname!=='/messages'||!document.querySelector('#message-results'))return;try{if(!document.hidden){const latest=await request('communications');if(location.pathname==='/messages'&&document.querySelector('#message-results')){data.messages=latest.messages;draw();}}}catch(error){document.getElementById('status').textContent=error.message;}};
+      document.querySelector('#refresh-messages').onclick=refresh;const poll=async()=>{if(location.pathname!=='/messages'||!document.querySelector('#message-results'))return;await refresh();setTimeout(poll,5000);};setTimeout(poll,5000);
       draw();
     } else {
       dashboard.innerHTML = title('Dialer', 'Prepare a callback using one of your registered numbers') +

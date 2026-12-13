@@ -129,3 +129,6 @@ For subsequent sessions, append the date, STATUS.md step numbers, change, and ve
 
 
 | 2026-12-13 | Routing and customer schedules | Added reusable rules/sticky eligibility/revision evidence, nested groups and hierarchy reservations, and per-customer invoice/manual publisher-statement schedules. | 31 tests passed, including DST/cutoff/no-transfer and scoped role checks; local browser saves confirmed. Source forms inspected and dismissed without saving or spending. |
+
+
+| 2026-12-13 | Telnyx inbound inbox | Added signed SMS/MMS-metadata webhook, encrypted configuration lookup, exact profile/number workspace scope, duplicate/conflict guards, inbox status and five-second visible-page refresh. | 32 local tests passed; generated Ed25519 fixtures cover tamper, expiry, wrong profile, replay and zero outbound jobs. No live credentials/configuration or provider requests. |

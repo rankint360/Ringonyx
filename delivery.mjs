@@ -77,6 +77,8 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
   }
   return {
     providers, enqueue, nativeProviders,
+    telnyxInbound(account){const row=query("SELECT c.secret,c.enabled,COALESCE(m.mode,'gateway') AS mode FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider WHERE c.account=? AND c.provider='carrier'",account)[0];if(!row?.enabled||row.mode!=='native'||!row.secret)return null;let c;try{c=JSON.parse(decrypt(row.secret));}catch{return null;}return c.service==='telnyx'&&c.inboundMessaging===true&&typeof c.publicKey==='string'&&typeof c.messagingProfileId==='string'&&c.messagingProfileId?{publicKey:c.publicKey,messagingProfileId:c.messagingProfileId}:null;},
+
     read(account) {
       return { providers, nativeProviders,
         credentials:query('SELECT id,name,kind,field,hosts,updated FROM saved_credentials WHERE account=? ORDER BY name',account).map(row=>({...row,hosts:JSON.parse(row.hosts)})),

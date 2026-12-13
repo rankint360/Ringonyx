@@ -1,3 +1,4 @@
+import {telnyxMessaging} from './telnyx-messaging.mjs';
 import {customerSchedules} from './customer-schedules.mjs';
 import {routingRules} from './routing-rules.mjs';
 import { accountAccess, initializeAccounts, provision } from './accounts.mjs';
@@ -420,6 +421,7 @@ const intelligenceJobs=intelligence(db,{query,run,transaction,required,whole,fai
 const financeJobs=financeWorkbench(db,{query,run,transaction,required,fail,now,invoices,exchange,life});
 const applicationJobs=application(db,{query,run,transaction,required,whole,phone,fail,now,write,shop,exchange,invoices,workbench,comms});
 const bidAuctions=auctions(db,{query,run,transaction,required,whole,fail,now,deliveries,exchange});
+const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
   alertJobs.schedule();historyImports.expire();
@@ -657,6 +659,7 @@ const server = createServer(async (req, res) => {
       fail('Inbound voice is paused.', 503);
     }
     if (await handleVoice(req, res, pathname)) return;
+    if(pathname==='/webhooks/telnyx/messages'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);return json(telnyxMessages.receive(await readBody(req,100000),req.headers));}
     if (['POST','PUT','PATCH','DELETE'].includes(req.method) && req.headers.origin) {
       const expectedOrigin = (production ? 'https://' : 'http://') + req.headers.host;
       if (req.headers.origin !== expectedOrigin) fail('Request origin does not match this site.', 403);
@@ -815,6 +818,7 @@ const server = createServer(async (req, res) => {
         revisions:routingPlans.revisions(user.account),numbers:numbers.read(user.account),intelligence:intelligenceJobs.read(user.account),
         auctions:bidAuctions.read(user.account) });
     }
+    if(req.method==='GET'&&pathname==='/api/messaging-status')return json({telnyxConfigured:Boolean(deliveries.telnyxInbound(user.account)),received:query('SELECT COUNT(*) AS count FROM telnyx_message_receipts WHERE account=?',user.account)[0].count});
     if(req.method==='GET'&&pathname==='/api/customer-schedules')return json(scheduleJobs.read(user.account));
     if(req.method==='POST'&&pathname==='/api/customer-schedules'){const result=scheduleJobs.save(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/customer-schedules/run'){if(user.role!=='owner')fail('Financial access required.',403);const result=scheduleJobs.run(user.account);ops.audit(user,pathname);return json(result);}
