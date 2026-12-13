@@ -35,3 +35,10 @@ Native carrier execution, recurring collection/refunds/transfers, several CRM/ad
 ## Validation
 
 Twenty-six automated tests passed. Coverage includes existing tenant/accounting/carrier boundaries plus new setup/qualification, role separation, reports, manual payouts, push encryption/expiry, branding ownership and sender validation. Browser checks covered local guided setup and persistence, saved grouping restoration, number management, bidding, phone app, branding, invoices, payouts and overview. All test account/customer data was fictional. No spending or saved changes occurred in CallVane.
+
+
+## Buyer/developer/protection follow-up
+
+2026-12-13 buyer/developer/protection continuation adds direct-number buyer reservations and exactly-once settlement with contract minimum/repeat snapshots, capacity/budget gates, ordinary call-to-buyer-invoice links and report deduplication. Signed Twilio callbacks support these basic buyer routes; complex live graphs/groups fail closed. Adds explicit blocked outcomes and pre-dial local screening, configurable call-spike press-1 challenges with replay protection and reservation release, graph target-group steps with site hours/ZIP gates, expired import-preview payload cleanup, expanded scoped REST keys and stateless HTTP MCP resource reads. Twenty-eight automated tests passed; developer/protection pages were checked locally. No source account changes, spending, live provider calls or production configuration changes occurred. Full application/visual parity remains incomplete.
+
+HTTP MCP supports stateless JSON initialization, ping and scoped resources for 2025-03-26, 2025-06-18 and 2025-11-25 only; it does not advertise the newer revision, GET/SSE, tools or server notifications. REST config writes register local sites/routes and cannot provision numbers, move money or change credentials. Call-spike preferences are opt-in and signed Twilio only. Basic live buyer forwarding rejects graph/group routes awaiting a carrier executor.

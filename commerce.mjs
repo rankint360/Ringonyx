@@ -78,7 +78,7 @@ export function commerce(db, { query, run, transaction, fail, required, whole, n
       const plan = plans[['active','canceling','trial'].includes(subscription.status) ? subscription.plan : 'free'];
       if (resource==='publishers') {
         if (plan.name!=='Network') fail('Publisher offers require the Network plan.',409);
-        if (subscription.status==='trial' && query('SELECT COUNT(*) AS count FROM publisher_offers WHERE account=?',account)[0].count>=3) {
+        if (subscription.status==='trial' && query('SELECT COUNT(*) AS count FROM publisher_offers WHERE account=? AND NOT EXISTS(SELECT 1 FROM first_party_offers f WHERE f.offer=publisher_offers.id)',account)[0].count>=3) {
           fail('The Network trial supports three publisher offers.',409);
         }
         return;

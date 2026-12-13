@@ -20,11 +20,13 @@ export async function renderManagement({ request, escape: e, money, session, for
     root.innerHTML = '<h1>Settings</h1>' + tabs([['General','/settings'],['Team','/settings?tab=team'],
       ['Billing','/settings?tab=billing'],['Integrations','/settings?tab=integrations'],['Your login','/settings?tab=login'],['Email alerts','/settings/email-alerts']]);
     if (tab === 'general') {
+      const protection=await request('call-protection');
       root.innerHTML += '<nav class="settings-tabs"><a href="/settings">Business settings</a><a href="/settings/branding">Branding</a></nav><h2>Business settings</h2>' + (owner ? form('General', 'management/business',
         field('name', 'Name', 'value="' + e(session.workspace) + '"') +
         field('timezone', 'Time zone', 'value="' + e(data.business.timezone) + '"') +
         '<label>Alert terms<input name="terms" maxlength="1000" value="' + e(data.business.alert_terms) + '"></label>', 'Save business settings') :
         section('General', '<p>' + e(session.workspace) + ' · ' + e(data.business.timezone) + '</p>')) +
+        (owner?form('Automatic call-spike filter','call-protection','<label><input type="checkbox" name="enabled" '+(protection.enabled?'checked':'')+'> Require callers to press 1 when a number has a call spike</label>'+field('threshold','Prior carrier calls before challenging','type="number" min="1" max="10000" value="'+protection.threshold+'"')+field('window','Rolling window in seconds','type="number" min="10" max="3600" value="'+protection.window+'"')+'<p>Applies to signed Twilio inbound calls. Failed or timed-out challenges are blocked without a dial instruction or charge. Other carrier adapters remain pending.</p>','Save protection'):'')+
         (owner ? form('Branding', 'operations/brand', field('name', 'Portal brand name') +
           field('accent', 'Accent', 'type="color" value="#fa7912"'), 'Save branding') : '') +
         (owner ? section('Leave account', '<p>Transfer ownership to another teammate before leaving.</p><a href="/settings?tab=team">Manage ownership →</a>') :

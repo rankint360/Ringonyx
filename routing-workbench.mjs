@@ -123,8 +123,8 @@ export function routingWorkbench(db,{query,run,transaction,fail,now,routes}) {
   }
   const groupConfig=id=>{const saved=query('SELECT config FROM target_group_settings WHERE group_id=?',id)[0];return saved?JSON.parse(saved.config):{strategy:'priority',weights:{},...validate('',{allDay:true})};};
   return {
-    groupPreview(account,site,context={}){
-      const group=query('SELECT g.* FROM site_target_groups s JOIN target_groups g ON g.id=s.group_id WHERE s.site=? AND g.account=?',site,account)[0];if(!group)return null;
+    groupPreview(account,site,context={},groupId=null){
+      const group=groupId?own('target_groups',account,groupId):query('SELECT g.* FROM site_target_groups s JOIN target_groups g ON g.id=s.group_id WHERE s.site=? AND g.account=?',site,account)[0];if(!group)return null;
       const config=groupConfig(group.id),groupEvidence=evaluate(account,{id:group.id,status:'active',config:JSON.stringify(config)},context,'group');
       let members=query('SELECT t.* FROM target_group_members m JOIN reusable_targets t ON t.id=m.target WHERE m.group_id=? ORDER BY m.rowid',group.id);
       const ordinal=query('SELECT COUNT(*) AS count FROM group_call_evidence WHERE group_id=?',group.id)[0].count;

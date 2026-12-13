@@ -19,7 +19,7 @@ test('local screening normalizes bulk lists, gates simulated routes, archives ma
  const flow=await api('flows/save',{name:'Screened flow',definition:{nodes:[{id:'target',type:'target',label:'Dispatch',target:target.id}]}});await api('flows/attach',{flow:flow.id,site:site.id});
  await api('screening/settings',{enabled:true,level:1,cacheDays:30});
  assert.equal((await api('routing/preview',{site:site.id,caller:'+12145550123'})).menuStatus,'blocked-screening');
- assert.equal((await api('calls',{number:'+12145550900',source:'Screening test',caller:'+12145550123'},201)).destination,null);
+ const blocked=await api('calls',{number:'+12145550900',source:'Screening test',caller:'+12145550123'},201);assert.equal(blocked.destination,null);assert.equal((await api('calls')).find(c=>c.id===blocked.id).outcome,'blocked');
  await api('screening/override',{site:site.id,enabled:false});assert.equal((await api('routing/preview',{site:site.id,caller:'+12145550123'})).next.destination,'+12145550901');
  await api('screening/override',{site:site.id,enabled:null});await api('screening/list',{phones:['2145550123'],operation:'archive'});
  assert.equal((await api('routing/preview',{site:site.id,caller:'+12145550123'})).next.destination,'+12145550901');

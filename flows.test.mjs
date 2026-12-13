@@ -35,5 +35,13 @@ test('versioned call flows branch, fall back, preserve traces and bound loops wi
  assert.equal((await fetch(origin+'/api/flow-audio/'+audio.id,{headers:{'X-Ringonyx-Operator':'flow-test'}})).status,200);
  await api('flows/audio-archive',{id:audio.id,archived:true});
  await api('flows/save',{name:'Archived prompt',definition:{nodes:[{id:'a',type:'play',label:'Archived',audio:audio.id}]}},400);
+ const shared=await api('routing-workbench/group-save',{name:'Flow group',members:[target.id],config:{strategy:'priority',limits:{concurrency:1}}});
+ const grouped=await api('flows/save',{name:'Group graph',definition:{nodes:[{id:'group',type:'group',label:'Shared dispatch',group:shared.id,otherwise:'end'},{id:'end',type:'voicemail',label:'Full group'}]}});
+ const groupSite=await api('sites',{name:'Group graph site',number:'+12145550905'},201);await api('flows/attach',{flow:grouped.id,site:groupSite.id});
+ const groupCall=await api('calls',{number:'+12145550905',source:'Group graph'},201);assert.equal(groupCall.destination,'+12145550901');assert.equal((await api('flows/simulate',{id:grouped.id})).terminal,'voicemail');
+ await api('calls/'+groupCall.id+'/complete',{outcome:'missed',duration:0});assert.equal((await api('flows/simulate',{id:grouped.id})).next.destination,'+12145550901');
+ await api('workspace-tools/policy/save',{site:groupSite.id,strategy:'priority',timezone:'UTC',start:8,end:17,days:[1,2,3,4,5],zips:'',fallback:'+12145550906',weights:{}});
+ const afterHours=await api('routing/preview',{site:groupSite.id,at:'2026-12-14T23:00:00Z'});assert.equal(afterHours.next.destination,'+12145550906');assert.equal(afterHours.menuStatus,'policy-closed');
+
 });
 

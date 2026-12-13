@@ -7,7 +7,7 @@ export function capability(path,detail={}){
  if(path==='management/transfer')return 'ownership';
  if(path.startsWith('workspace-tools/commerce/'))return 'commerce';
  if(/^operations\/(key|revoke|signing-key|webhook-preview)$/.test(path))return 'developers';
- if(path==='operations/brand'||path==='management/business'||path.startsWith('workspace-tools/delivery/')||path.startsWith('tracking-pixels')||path.startsWith('branding/'))return 'settings';
+ if(path==='call-protection'||path==='operations/brand'||path==='management/business'||path.startsWith('workspace-tools/delivery/')||path.startsWith('tracking-pixels')||path.startsWith('branding/'))return 'settings';
  if(path.startsWith('finance-workbench/'))return 'finance';
  if(/^(invoices|invoice-entries|rental-rates|bookings|disputes)(\/|$)/.test(path)||/^network\/(invoices|invoice-entry|dispute|resolve-dispute|credit|budget)$/.test(path)||/^workspace-tools\/lifecycle\/(schedule|run|invoice-due|invoice-void|invoice-send|review|payout|cancel-payout)$/.test(path))return 'finance';
  if(/^network\/(publishers|quality)$/.test(path))return 'publishers';

@@ -9,7 +9,18 @@ export function routingPolicies(db, {query,run,required,fail,whole}) {
     own(account,site);
     return JSON.parse(query('SELECT config FROM routing_policies WHERE site=?',site)[0]?.config ?? 'null');
   }
+  function gate(account,site,context={}){const policy=parse(account,site);if(!policy)return {policy:null,closed:false,reason:null};
+      const at = context.at ? new Date(context.at):new Date();
+      if (!Number.isFinite(at.valueOf())) fail('Invalid simulation time.');
+      const parts = new Intl.DateTimeFormat('en-US',{timeZone:policy.timezone,weekday:'short',hour:'numeric',hourCycle:'h23'}).formatToParts(at);
+      const day = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(parts.find(part=>part.type==='weekday').value);
+      const hour = Number(parts.find(part=>part.type==='hour').value);
+      const reason = policy.zips.length && !policy.zips.includes(context.zip) ? 'ZIP outside coverage' :
+        !policy.days.includes(day)||hour<policy.start||hour>=policy.end ? 'Outside business hours':null;
+      return {policy,closed:Boolean(reason),reason};
+  }
   return {
+    gate,
     list(account) {
       return query('SELECT p.site,p.config FROM routing_policies p JOIN sites s ON s.id=p.site WHERE s.account=?',account)
         .map(row=>({site:row.site,...JSON.parse(row.config)}));
@@ -39,15 +50,8 @@ export function routingPolicies(db, {query,run,required,fail,whole}) {
       return {site,...config};
     },
     apply(account,site,steps,context={}) {
-      const policy = parse(account,site);
-      if (!policy) return {steps,next:steps.find(row=>!row.attempted)??null};
-      const at = context.at ? new Date(context.at):new Date();
-      if (!Number.isFinite(at.valueOf())) fail('Invalid simulation time.');
-      const parts = new Intl.DateTimeFormat('en-US',{timeZone:policy.timezone,weekday:'short',hour:'numeric',hourCycle:'h23'}).formatToParts(at);
-      const day = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(parts.find(part=>part.type==='weekday').value);
-      const hour = Number(parts.find(part=>part.type==='hour').value);
-      const reason = policy.zips.length && !policy.zips.includes(context.zip) ? 'ZIP outside coverage' :
-        !policy.days.includes(day)||hour<policy.start||hour>=policy.end ? 'Outside business hours':null;
+      const {policy,reason}=gate(account,site,context);
+      if(!policy)return {steps,next:steps.find(row=>!row.attempted)??null};
       if (reason) {
         const skipped = steps.map(row=>({...row,attempted:true,reason}));
         if (policy.fallback) skipped.push({label:'After-hours / coverage fallback',destination:policy.fallback,attempted:false,reason:null});

@@ -64,7 +64,18 @@ test('signed carrier calls preserve routing and qualify only once', async t => {
   assert.equal(charged.cents, 4500);
   assert.equal(charged.source, 'Google Ads');
   assert.equal(charged.renter_name, 'First');
+  await api('application/blocked-list',{name:'Live DNC',phones:'6025550199',operation:'block'},200);
+  const blockedFields={...fields,CallSid:'CA'+'2'.repeat(32),From:'+16025550199'};const blockedReply=await callback(voice,blockedFields);assert.doesNotMatch(blockedReply,/<Dial/);const blocked=(await api('calls')).find(c=>c.caller_number==='+16025550199');assert.equal(blocked.outcome,'blocked');assert.equal(blocked.cents,0);assert.equal(await callback(voice,blockedFields),blockedReply);
+  await api('call-protection',{enabled:true,threshold:1,window:3600},200);
+  const failedChallenge={...fields,CallSid:'CA'+'3'.repeat(32),From:'+16025550198'};assert.match(await callback(voice,failedChallenge),/<Gather/);const rejected=await callback(voice+'/challenge',{...failedChallenge,Digits:'0'});assert.doesNotMatch(rejected,/<Dial/);assert.equal(await callback(voice+'/challenge',{...failedChallenge,Digits:'1'}),rejected);assert.equal((await api('calls')).find(c=>c.caller_number===failedChallenge.From).outcome,'blocked');
+  const passedChallenge={...fields,CallSid:'CA'+'4'.repeat(32),From:'+16025550197'};assert.match(await callback(voice,passedChallenge),/<Gather/);const passed=await callback(voice+'/challenge',{...passedChallenge,Digits:'1'});assert.match(passed,/<Number>\+16025550102<\/Number>/);assert.equal(await callback(voice+'/challenge',{...passedChallenge,Digits:'1'}),passed);await callback(voice+'/complete',{...passedChallenge,DialCallStatus:'completed',DialCallDuration:'95'});const successful=(await api('calls')).find(c=>c.caller_number===passedChallenge.From);assert.equal(successful.protection_result,'passed');assert.equal(successful.cents,4500);
+  const buyerInput={reference:'live-buyer',kind:'buyer',name:'Buyer number',business:'Buyer office',destination:'+16025550201',number:'+16025550200',rate:6000,minimum:60,duplicateDays:30,invoiceCycle:'weekly',region:'AZ',budget:6000,targetConfig:{allDay:true},cap:100,concurrency:1};
+  const buyerProject=await api('application/setup',buyerInput,200);const bindBuyer=spawnSync(process.execPath,['server.mjs','--enable-voice',buyerProject.site,'Buyer source'],{env,encoding:'utf8'});assert.equal(bindBuyer.status,0,bindBuyer.stderr);
+  const buyerFields={...fields,To:buyerInput.number,From:'+16025550299',CallSid:'CA'+'5'.repeat(32)};assert.match(await callback(voice,buyerFields),/<Number>\+16025550201<\/Number>/);await callback(voice+'/complete',{...buyerFields,DialCallStatus:'completed',DialCallDuration:'95'});assert.equal((await api('calls')).find(c=>c.caller_number===buyerFields.From).buyer_cents,6000);
+  // A repeat caller remains eligible after the budget is spent; a failed challenge frees its slot.
+  const buyerRepeat={...buyerFields,CallSid:'CA'+'6'.repeat(32)};assert.match(await callback(voice,buyerRepeat),/<Gather/);await callback(voice+'/challenge',{...buyerRepeat,Digits:'0'});assert.equal((await api('network')).buyers.find(b=>b.id===buyerProject.party).reserved,0);
+  const buyerRetry={...buyerFields,CallSid:'CA'+'7'.repeat(32)};assert.match(await callback(voice,buyerRetry),/<Gather/);assert.match(await callback(voice+'/challenge',{...buyerRetry,Digits:'1'}),/<Number>\+16025550201<\/Number>/);await callback(voice+'/complete',{...buyerRetry,DialCallStatus:'completed',DialCallDuration:'95'});assert.equal((await api('network')).buyers.find(b=>b.id===buyerProject.party).spent,6000);
   const check = new DatabaseSync(env.RINGONYX_DB, { readOnly: true });
-  assert.equal(check.prepare('SELECT count(*) AS count FROM charges').get().count, 1);
+  assert.equal(check.prepare('SELECT count(*) AS count FROM charges').get().count, 2);
   check.close();
 });

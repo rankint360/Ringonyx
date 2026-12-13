@@ -52,6 +52,7 @@ export function callImport(db,{query,run,transaction,required,fail,now}){
     return output;
   }
   return {
+    expire(account){const cutoff=new Date(Date.parse(now())-86400000).toISOString();return account?run("UPDATE call_import_stages SET rows='[]',state='expired' WHERE account=? AND state='preview' AND created<?",account,cutoff).changes:run("UPDATE call_import_stages SET rows='[]',state='expired' WHERE state='preview' AND created<?",cutoff).changes;},
     read(account){return query(`SELECT s.id,s.provider,s.site,s.state,s.created,COUNT(e.call) AS imported FROM call_import_stages s LEFT JOIN call_import_entries e ON e.stage=s.id WHERE s.account=? GROUP BY s.id ORDER BY s.created DESC LIMIT 100`,account);},
     write(user,action,data){
       owner(user);

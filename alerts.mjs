@@ -11,10 +11,10 @@ export function emailAlerts(db,{query,run,transaction,fail,now,deliveries}){
   save(user,data){identity(user);if(!['off','daily','weekly'].includes(data.digest)||!['off','missed','paid','both','all'].includes(data.calls))fail('Choose supported email frequencies.');for(const key of ['warnings','money','leads'])if(typeof data[key]!=='boolean')fail('Choose an on/off preference.');run('INSERT INTO email_preferences VALUES (?,?,?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET digest=excluded.digest,calls=excluded.calls,warnings=excluded.warnings,money=excluded.money,leads=excluded.leads,updated=excluded.updated',user.id,data.digest,data.calls,Number(data.warnings),Number(data.money),Number(data.leads),now());return {saved:true};},
   event(account,event){
    for(const p of members(account)){
-    const call=event.type==='call.completed'&&event.call,missed=call?.outcome==='missed',paid=call?.cents>0;
+    const call=event.type==='call.completed'&&event.call,missed=call?.outcome==='missed',paid=(call?.cents||0)+(call?.buyerCents||0)>0;
     const selected=call&&(p.calls==='all'||p.calls==='missed'&&missed||p.calls==='paid'&&paid||p.calls==='both'&&(missed||paid))||p.leads&&event.type==='lead.captured'||p.warnings&&event.type==='workspace.warning'||p.money&&event.type==='money.changed';
     if(!selected)continue;
-    deliveries.enqueue(account,'email','personal:'+p.user+':'+event.id,{type:'workspace-alert',recipient:p.email,workspace:p.workspace,event:{type:event.type,...(call?{outcome:call.outcome,duration:call.duration,cents:call.cents}:{}),reference:event.call?.id||event.id}});
+    deliveries.enqueue(account,'email','personal:'+p.user+':'+event.id,{type:'workspace-alert',recipient:p.email,workspace:p.workspace,event:{type:event.type,...(call?{outcome:call.outcome,duration:call.duration,cents:(call.cents||0)+(call.buyerCents||0)}:{}),reference:event.call?.id||event.id}});
    }
   },
   schedule(at=now()){

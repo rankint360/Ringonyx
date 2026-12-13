@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const inboundPath = '/webhooks/twilio/voice';
 const completionPath = '/webhooks/twilio/voice/complete';
+const challengePath='/webhooks/twilio/voice/challenge';
 const phone = value => /^\+[1-9]\d{7,14}$/.test(value || '');
 const callSid = value => /^CA[0-9a-f]{32}$/i.test(value || '');
 const xml = value => String(value).replace(/[<>&"']/g, character => ({
@@ -15,6 +16,7 @@ export function initializeVoice(db) {
     CREATE TABLE IF NOT EXISTS voice_numbers (
       site TEXT PRIMARY KEY REFERENCES sites(id), source TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS voice_challenges(sid TEXT PRIMARY KEY,call TEXT NOT NULL REFERENCES calls(id),dial_reply TEXT NOT NULL,result TEXT NOT NULL,reply TEXT);
     CREATE TABLE IF NOT EXISTS carrier_calls (
       sid TEXT PRIMARY KEY, call TEXT UNIQUE REFERENCES calls(id),
       destination TEXT, reply TEXT NOT NULL
@@ -29,7 +31,7 @@ export function enableNumber(db, site, source) {
     .run(site, source.trim());
 }
 
-export function voiceHandler({ query, run, transaction, arrive, complete, fail, readBody, config }) {
+export function voiceHandler({ query, run, transaction, arrive, complete, fail, readBody, config,challenge=()=>false,onChallenge=()=>{} }) {
   const { token, sid, base } = config;
   if ([token, sid, base].some(Boolean)) {
     if (!token || !/^AC[0-9a-f]{32}$/i.test(sid || '') || !base) throw Error('Configure all three Twilio voice settings.');
@@ -55,20 +57,21 @@ export function voiceHandler({ query, run, transaction, arrive, complete, fail, 
     const expected = createHmac('sha1', token).update(payload).digest();
     const signature = Buffer.from(String(req.headers['x-twilio-signature'] || ''), 'base64');
     if (signature.length !== expected.length || !timingSafeEqual(signature, expected)) fail('Invalid carrier signature.', 403);
-    for (const field of ['CallSid', 'AccountSid', 'To', 'DialCallStatus', 'DialCallDuration']) {
+    for (const field of ['CallSid', 'AccountSid', 'To', 'From', 'Digits', 'DialCallStatus', 'DialCallDuration']) {
       if (params.getAll(field).length > 1) fail('Ambiguous carrier form.', 400);
     }
     if (params.get('AccountSid') !== sid || !callSid(params.get('CallSid'))) fail('Unexpected carrier account or call.', 403);
     return params;
   }
   return async function handle(req, res, pathname) {
-    if (pathname !== inboundPath && pathname !== completionPath) return false;
+    if (pathname !== inboundPath && pathname !== completionPath && pathname!==challengePath) return false;
     if (req.method !== 'POST') fail('Method not allowed.', 405);
     const params = await signedForm(req, pathname);
     const providerId = params.get('CallSid');
     const reply = transaction(() => {
       const [known] = query(`SELECT cc.*, s.account FROM carrier_calls cc
         LEFT JOIN calls c ON c.id=cc.call LEFT JOIN sites s ON s.id=c.site WHERE cc.sid=?`, providerId);
+      if(pathname===challengePath){const pending=query('SELECT * FROM voice_challenges WHERE sid=?',providerId)[0];if(!known?.call||!pending)fail('Unknown caller challenge.',404);if(pending.reply)return pending.reply;const passed=params.get('Digits')==='1',reply=passed?pending.dial_reply:hangup;onChallenge(known.account,known.call,passed?'passed':'blocked');run('UPDATE voice_challenges SET result=?,reply=? WHERE sid=?',passed?'passed':'blocked',reply,providerId);return reply;}
       if (pathname === completionPath) {
         if (!known?.call || !known.destination) fail('Unknown dial attempt.', 404);
         const state = params.get('DialCallStatus');
@@ -84,10 +87,12 @@ export function voiceHandler({ query, run, transaction, arrive, complete, fail, 
       const [site] = query(`SELECT s.id, s.account, v.source FROM sites s JOIN voice_numbers v ON v.site=s.id WHERE s.number=?`, to);
       if (!site) return hangup;
       const call = arrive(site, site.source, true, {caller:params.get('From')});
-      const answer = call.destination
+      const dialAnswer = call.destination
         ? response('<Dial answerOnBridge="true" method="POST" timeout="25" action="' +
           xml(base + completionPath) + '"><Number>' + xml(call.destination) + '</Number></Dial>')
         : response('<Say>This number has no available destination.</Say><Hangup/>');
+      const protectedCall=call.destination&&challenge(site.account,site.id),answer=protectedCall?response('<Gather numDigits="1" timeout="8" actionOnEmptyResult="true" method="POST" action="'+xml(base+challengePath)+'"><Say>Please press one to connect your call.</Say></Gather><Hangup/>'):dialAnswer;
+      if(protectedCall){run("INSERT INTO voice_challenges VALUES (?,?,?,'pending',NULL)",providerId,call.id,dialAnswer);onChallenge(site.account,call.id,'pending');}
       run('INSERT INTO carrier_calls VALUES (?, ?, ?, ?)', providerId, call.id, call.destination, answer);
       return answer;
     });

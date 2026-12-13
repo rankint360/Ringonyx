@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 const hash = value => createHash('sha256').update(value).digest('hex');
-const resources = ['sites', 'campaigns', 'screen'];
-export function operations(db, { query, run, transaction, required, fail, now, readSites, campaigns, addSite, onAudit = () => {} }) {
+const resources = ['sites','campaigns','calls','numbers','reports','config','config:write','screen'];
+export function operations(db, { query, run, transaction, required, fail, now, readSites, campaigns, addSite, onAudit = () => {},readers={},onAuthorize=()=>{} }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS developer_keys (
       id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id), digest TEXT UNIQUE NOT NULL,
@@ -46,24 +46,27 @@ export function operations(db, { query, run, transaction, required, fail, now, r
       if(!token)fail('Developer token required.',401);
       const key=query('SELECT id,account,scope FROM developer_keys WHERE digest=?',hash(token))[0];
       if(!key)fail('Invalid developer token.',401);
-      if(resource&&key.scope!==resource)fail('Token does not grant this scope.',403);
+      onAuthorize(key.account);
+      if(resource&&!key.scope.split(' ').includes(resource))fail('Token does not grant this scope.',403);
       const minute=now().slice(0,16);
       transaction(()=>{const prior=query('SELECT minute,count FROM developer_rate_windows WHERE key=?',key.id)[0];if(prior?.minute===minute&&prior.count>=600)fail('Developer rate limit exceeded. Retry next minute.',429);run('INSERT INTO developer_rate_windows VALUES (?,?,1) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN minute=excluded.minute THEN count+1 ELSE 1 END,minute=excluded.minute',key.id,minute);});
       return key;
     },
     resource(req, resource) {
       const key=this.authorize(req,resource);
-      if(!resource)return {resources:[key.scope],rateLimitPerMinute:600};
-      return resource === 'sites' ? readSites(key.account) : campaigns(key.account);
+      if(!resource)return {resources:key.scope.split(' '),rateLimitPerMinute:600};
+      return this.readResource(key.account,resource);
     },
+    readResource(account,resource){if(resource==='sites')return readSites(account);if(resource==='campaigns')return campaigns(account);if(Object.hasOwn(readers,resource))return readers[resource](account);fail('Unknown API resource.',404);},
     write(user, action, data) {
       owner(user);
       const { account } = user;
       if (action === 'key') {
-        if (!resources.includes(data.scope)) fail('Choose a valid API scope.');
+        const scopes=Array.isArray(data.scopes)?[...new Set(data.scopes)]:[data.scope];
+        if(!scopes.length||scopes.length>resources.length||scopes.some(scope=>!resources.includes(scope)))fail('Choose supported API scopes.');
         const token = randomBytes(32).toString('hex');
         const id = randomUUID();
-        run('INSERT INTO developer_keys VALUES (?, ?, ?, ?, ?)', id, account, hash(token), data.scope, now());
+        run('INSERT INTO developer_keys VALUES (?, ?, ?, ?, ?)', id, account, hash(token), scopes.join(' '), now());
         return { id, token };
       }
       if (action === 'revoke') {

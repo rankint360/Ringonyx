@@ -1,5 +1,5 @@
 import {randomUUID,createHash} from 'node:crypto';
-const kinds=['play','menu','question','branch','split','target','voicemail','hangup','webhook','profile'];
+const kinds=['play','menu','question','branch','split','target','group','voicemail','hangup','webhook','profile'];
 const fields=['source','campaign','zip','state','areaCode','lineType','answer','gclid','fbclid','medium','term','content'];
 export function flows(db,{query,run,transaction,fail,required,now,workbench}){
   db.exec(`CREATE TABLE IF NOT EXISTS call_flows(id TEXT PRIMARY KEY,account TEXT NOT NULL REFERENCES accounts(id),name TEXT NOT NULL,revision TEXT NOT NULL,updated TEXT NOT NULL);
@@ -43,6 +43,7 @@ export function flows(db,{query,run,transaction,fail,required,now,workbench}){
         if(!Array.isArray(raw.paths)||raw.paths.length<2||raw.paths.length>10)fail('Use two to ten split paths.');
         n.paths=raw.paths.map(path=>{if(!Number.isInteger(path.weight)||path.weight<1||path.weight>100||typeof path.next!=='string')fail('Split weights must be from 1 to 100.');return {weight:path.weight,next:path.next};});
       }
+      if(n.type==='group'){own('target_groups',account,raw.group);n.group=raw.group;n.otherwise=edge(raw.otherwise);}
       if(n.type==='target'){own('reusable_targets',account,raw.target);n.target=raw.target;n.otherwise=edge(raw.otherwise);}
       if(n.type==='webhook'){
         let url;try{url=new URL(raw.url);}catch{fail('Enter an HTTPS webhook URL.');}
@@ -64,7 +65,7 @@ export function flows(db,{query,run,transaction,fail,required,now,workbench}){
   function evaluate(account,id,context={}){
     const flow=readFlow(account,id,context.revision),graph=flow.definition,steps=[],trace=[],answers=Object.assign(Object.create(null),context.answers||{});
     const tags={...(context.tags||{}),source:context.source||'',campaign:context.campaign||'',zip:context.zip||'',state:context.state||'',areaCode:context.caller?.startsWith('+1')?context.caller.slice(2,5):'',lineType:context.lineType||''};
-    let current=graph.start,terminal='ended';
+    let current=graph.start,terminal='ended',chosenGroup=null;
     for(let iteration=0;current&&iteration<100;iteration++){
       const node=graph.nodes.find(n=>n.id===current);if(!node)fail('Flow has an invalid edge.',409);
       const entry={step:node.id,type:node.type,label:node.label};trace.push(entry);
@@ -90,6 +91,7 @@ export function flows(db,{query,run,transaction,fail,required,now,workbench}){
         const total=node.paths.reduce((sum,p)=>sum+p.weight,0);let slot=createHash('sha256').update(seed).digest().readUInt32BE(0)%total;
         const chosen=node.paths.find(p=>{slot-=p.weight;return slot<0;});next=chosen.next;entry.path=next;
       }
+      if(node.type==='group'){const decision=workbench.groupPreview(account,null,context,node.group);steps.push(...decision.steps);entry.group=node.group;entry.eligibility=decision.groupEvidence;entry.strategy=decision.strategy;if(decision.next){terminal='target';chosenGroup=decision;current=null;break;}next=node.otherwise||next;}
       if(node.type==='target'){
         const target=own('reusable_targets',account,node.target),tested=workbench.write({account,role:'operator'},'evaluate',{...context,target:node.target});
         const failed=(context.failed||[]).includes(target.destination);
@@ -103,7 +105,7 @@ export function flows(db,{query,run,transaction,fail,required,now,workbench}){
       current=next;
     }
     if(current)terminal='step-limit';
-    return {flow:flow.id,revision:flow.version,trace,answers,terminal,steps,next:steps.find(s=>!s.attempted)||null,menuStatus:'flow:'+terminal,prompt:trace.find(s=>s.prompt)?.prompt||null};
+    return {...(chosenGroup?{group:chosenGroup.group,groupEvidence:chosenGroup.groupEvidence,strategy:chosenGroup.strategy,ringGroup:chosenGroup.ringGroup}:{}),flow:flow.id,revision:flow.version,trace,answers,terminal,steps,next:steps.find(s=>!s.attempted)||null,menuStatus:'flow:'+terminal,prompt:trace.find(s=>s.prompt)?.prompt||null};
   }
   return {
     read(account){return {kinds,fields,flows:query('SELECT * FROM call_flows WHERE account=? ORDER BY name',account).map(row=>({...row,sites:query('SELECT site FROM site_flows WHERE flow=?',row.id).map(s=>s.site)})),

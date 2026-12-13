@@ -123,3 +123,6 @@ Hostname fix validation follow-up: npm test passed all 12 tests. No hosted DNS o
 | 2026-11-23 | 53–54 | Recorded custom-domain DNS, HTTPS, and hostname checks completed by the user. | User confirmed certificates for all four hostnames, admin and customer access on their respective domains, the public homepage, www-to-root redirect, and rejection of the admin path outside the admin hostname. Live telephony acceptance remains pending. |
 
 For subsequent sessions, append the date, STATUS.md step numbers, change, and verification result.
+
+
+| 2026-12-13 | Buyer/developer/protection continuation | Direct-number buyer accounting and invoicing, scoped REST/HTTP MCP, signed pre-dial blocks/spike challenges, group graph nodes, site-policy gates and expired preview cleanup. | 28 tests passed; local developer/protection UI inspected. Signed callbacks used fixtures only. No CallVane spend or saved mutations; full parity still open. |

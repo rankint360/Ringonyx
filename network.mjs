@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID,createHash } from 'node:crypto';
 
 export function network(db, { query, run, transaction, fail, required, whole, phone, now }) {
   db.exec(`
@@ -22,6 +22,10 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
       payout INTEGER NOT NULL DEFAULT 0, UNIQUE(offer, reference)
     );
     CREATE INDEX IF NOT EXISTS network_buyer_activity ON network_calls(buyer, created, outcome);
+    CREATE TABLE IF NOT EXISTS first_party_offers(site TEXT PRIMARY KEY REFERENCES sites(id),offer TEXT UNIQUE NOT NULL REFERENCES publisher_offers(id));
+    CREATE TABLE IF NOT EXISTS local_network_calls(call TEXT PRIMARY KEY REFERENCES calls(id),network_call TEXT UNIQUE NOT NULL REFERENCES network_calls(id));
+    CREATE TABLE IF NOT EXISTS network_caller_terms(call TEXT PRIMARY KEY REFERENCES network_calls(id),caller_hash TEXT NOT NULL,duplicate_days INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS network_qualification(call TEXT PRIMARY KEY REFERENCES network_calls(id),reason TEXT NOT NULL,duplicate_of TEXT);
     CREATE TABLE IF NOT EXISTS network_settlement_times (call TEXT PRIMARY KEY REFERENCES network_calls(id), created TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS network_suppression (
       account TEXT NOT NULL REFERENCES accounts(id), region TEXT NOT NULL,
@@ -78,9 +82,10 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
     return result;
   };
   const details = `SELECT c.*, b.name AS buyer_name, o.name AS publisher_name,
-    d.strategy, d.floor, d.bid, d.reason, e.minimum, e.payout AS offered_payout, e.candidates, il.invoice
+    lc.call AS tracking_call,nq.reason AS qualification_reason,nq.duplicate_of,d.strategy, d.floor, d.bid, d.reason, e.minimum, e.payout AS offered_payout, e.candidates, il.invoice
     FROM network_calls c LEFT JOIN buyers b ON b.id=c.buyer JOIN publisher_offers o ON o.id=c.offer
     LEFT JOIN network_decisions d ON d.call=c.id LEFT JOIN network_call_evidence e ON e.call=c.id
+    LEFT JOIN local_network_calls lc ON lc.network_call=c.id LEFT JOIN network_qualification nq ON nq.call=c.id
     LEFT JOIN network_invoice_lines il ON il.call=c.id`;
   const prepaidTotals = `
     (SELECT SUM(credit.cents) FROM network_buyer_credit credit WHERE credit.buyer=b.id) AS funded,
@@ -242,7 +247,7 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
       });
     }
   };
-  function match(account, data, commit, bidOverrides = null) {
+  function match(account, data, commit, bidOverrides = null,origin='publisher') {
     const code = region(data.region);
     const offerId = required(data.offer, 'publisher offer');
     const floor = whole(data.floor ?? 0, 1000000);
@@ -250,7 +255,7 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
     if (!['price','predictive'].includes(strategy)) fail('Unknown routing strategy.');
     const [offer] = query('SELECT * FROM publisher_offers WHERE id=? AND account=?', offerId, account);
     if (!offer) fail('Unknown publisher offer.', 404);
-    const metricKind=bidOverrides?'auction':commit?'post':'ping';run('INSERT INTO network_request_metrics VALUES (?,?,?,1) ON CONFLICT(account,kind,day) DO UPDATE SET count=count+1',account,metricKind,now().slice(0,10));
+    const metricKind=origin==='direct'?(commit?'direct-call':'direct-preview'):bidOverrides?'auction':commit?'post':'ping';run('INSERT INTO network_request_metrics VALUES (?,?,?,1) ON CONFLICT(account,kind,day) DO UPDATE SET count=count+1',account,metricKind,now().slice(0,10));
     const reference = commit ? required(data.reference, 'call reference') : null;
     const [prior] = reference ? query('SELECT * FROM network_calls WHERE offer=? AND reference=?', offerId, reference) : [];
     if (prior) {
@@ -270,7 +275,7 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
       ${prepaidTotals},
       (SELECT COALESCE(SUM(CASE WHEN c.outcome='pending' THEN COALESCE(d.bid,b.price) ELSE c.revenue END), 0)
         FROM network_calls c LEFT JOIN network_decisions d ON d.call=c.id WHERE c.buyer=b.id AND c.created>=?) AS committed,
-      (SELECT COUNT(*) FROM network_calls c WHERE c.buyer=b.id AND c.created>=?) AS daily,
+      (SELECT COUNT(*) FROM network_calls c WHERE c.buyer=b.id AND c.outcome!='blocked' AND c.created>=?) AS daily,
       (SELECT COUNT(*) FROM network_calls c WHERE c.buyer=b.id AND c.outcome='pending') AS active,
       (SELECT AVG(c.revenue) FROM network_calls c WHERE c.buyer=b.id AND c.outcome IN ('answered','missed')) AS yield
       FROM buyers b LEFT JOIN network_buyer_budgets limits ON limits.buyer=b.id
@@ -319,9 +324,12 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
       decision: candidate === buyer ? 'Selected' : excluded(candidate) ?? 'Ranked below winner'
     }));
     run('INSERT INTO network_call_evidence VALUES (?, ?, ?, ?)', id, buyer?.minimum ?? null, offer.payout, JSON.stringify(evidence));
+    if(buyer&&data.caller){const normalized=phone(data.caller),term=query("SELECT duplicate_days FROM customer_terms WHERE account=? AND kind='buyer' AND party=?",account,buyer.id)[0];run('INSERT INTO network_caller_terms VALUES (?,?,?)',id,createHash('sha256').update(normalized).digest('hex'),term?.duplicate_days||0);}
     return { id, outcome, buyer: buyer?.id ?? null };
   }
   return {
+    direct(account,data,commit=true){return transaction(()=>{const buyer=query('SELECT * FROM buyers WHERE id=? AND account=?',data.buyer,account)[0];if(!buyer||!query('SELECT id FROM sites WHERE id=? AND account=?',data.site,account).length)fail('Unknown buyer or tracking site.',404);let offer=query('SELECT offer FROM first_party_offers WHERE site=?',data.site)[0]?.offer;if(!offer){offer=endpoints.publishers(account,{name:'Owned number: '+data.site,payout:0}).id;run('INSERT INTO first_party_offers VALUES (?,?)',data.site,offer);}const term=query("SELECT duplicate_days FROM customer_terms WHERE account=? AND kind='buyer' AND party=?",account,buyer.id)[0];const repeat=data.caller&&term?.duplicate_days&&query('SELECT c.id FROM network_calls c JOIN network_caller_terms t ON t.call=c.id WHERE c.buyer=? AND t.caller_hash=? AND c.revenue>0 AND c.created>=? LIMIT 1',buyer.id,createHash('sha256').update(phone(data.caller)).digest('hex'),new Date(Date.parse(now())-term.duplicate_days*86400000).toISOString()).length;return match(account,{offer,reference:data.reference,region:buyer.region,floor:0,strategy:'price',caller:data.caller},commit,new Map([[buyer.id,repeat?0:buyer.price]]),'direct');});},
+    cancelDirect(account,localCall){return transaction(()=>{const linked=query('SELECT n.id,n.outcome FROM local_network_calls l JOIN network_calls n ON n.id=l.network_call WHERE l.call=? AND n.account=?',localCall,account)[0];if(!linked||linked.outcome!=='pending')return {released:false};run("UPDATE network_calls SET outcome='blocked',seconds=0 WHERE id=?",linked.id);run('INSERT INTO network_qualification VALUES (?,?,NULL)',linked.id,'Caller failed pre-routing challenge');run('INSERT OR IGNORE INTO network_settlement_times VALUES (?,?)',linked.id,now());return {released:true};});},
     award(account,data,bids) {
       return transaction(()=>match(account,data,true,bids));
     },
@@ -358,7 +366,7 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
         LEFT JOIN network_decisions d ON d.call=c.id
         WHERE b.account=? GROUP BY b.id ORDER BY b.name`, now().slice(0,10), account);
       const publishers = query(`SELECT o.*, q.missed_limit FROM publisher_offers o
-        LEFT JOIN publisher_quality q ON q.offer=o.id WHERE o.account=? ORDER BY o.name`, account);
+        LEFT JOIN publisher_quality q ON q.offer=o.id WHERE o.account=? AND NOT EXISTS(SELECT 1 FROM first_party_offers f WHERE f.offer=o.id) ORDER BY o.name`, account);
       if (role === 'viewer') for (const row of [...buyers, ...publishers]) {
         delete row.token;
         delete row.api_token;
@@ -372,7 +380,7 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
         suppression: query('SELECT region FROM network_suppression WHERE account=? ORDER BY region', account),
         pauses: query('SELECT kind, party FROM network_pauses WHERE account=?', account) };
     },
-    write(account, action, data) {
+    write(account, action, data, linkedCompletion = false) {
       if (Object.hasOwn(endpoints, action)) return endpoints[action](account, data);
       if (action === 'ping') return match(account, data, false);
       if (action === 'post') return transaction(() => match(account, data, true));
@@ -380,13 +388,16 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
       return transaction(() => {
         const [call] = query(details + ' WHERE c.id=? AND c.account=?', required(data.call, 'network call'), account);
         if (!call) fail('Unknown network call.', 404);
+        if(call.tracking_call&&!linkedCompletion)fail('Complete this call through its tracking-call or signed carrier workflow.',409);
         const seconds = whole(data.seconds, 86400);
         if (!['answered','missed'].includes(data.outcome)) fail('Invalid call outcome.');
         if (call.outcome === data.outcome && call.seconds === seconds) return { revenue: call.revenue, payout: call.payout };
         if (call.outcome !== 'pending') fail('Call cannot be completed.', 409);
         const [buyer] = query('SELECT price, minimum FROM buyers WHERE id=?', call.buyer);
         const [offer] = query('SELECT payout FROM publisher_offers WHERE id=?', call.offer);
-        const qualified = data.outcome === 'answered' && seconds >= (call.minimum ?? buyer.minimum);
+        const terms=query('SELECT * FROM network_caller_terms WHERE call=?',call.id)[0];let duplicate=null;if(terms?.duplicate_days&&data.outcome==='answered'&&seconds>=(call.minimum??buyer.minimum)){duplicate=query('SELECT c.id FROM network_calls c JOIN network_caller_terms t ON t.call=c.id WHERE c.buyer=? AND t.caller_hash=? AND c.id<>? AND c.revenue>0 AND c.created>=? AND c.created<=? ORDER BY c.created LIMIT 1',call.buyer,terms.caller_hash,call.id,new Date(Date.parse(call.created)-terms.duplicate_days*86400000).toISOString(),call.created)[0]?.id||null;}
+        const qualified = !duplicate&&data.outcome === 'answered' && seconds >= (call.minimum ?? buyer.minimum);
+        run('INSERT INTO network_qualification VALUES (?,?,?)',call.id,duplicate?'Repeat caller inside contract window':qualified?'Qualified by minimum talk time':data.outcome==='answered'?'Below minimum talk time':'Call was not answered',duplicate);
         const revenue = qualified ? (call.bid ?? buyer.price) : 0;
         const payout = qualified ? (call.offered_payout ?? offer.payout) : 0;
         run('UPDATE network_calls SET outcome=?, seconds=?, revenue=?, payout=? WHERE id=?', data.outcome, seconds, revenue, payout, call.id);

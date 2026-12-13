@@ -14,6 +14,7 @@ import {renderFinancialPages} from './financial-pages.js';
 import {renderOperationsPages} from './operations-pages.js';
 import {renderPhoneApp} from './phone-app.js';
 import {renderBranding} from './branding.js';
+import {renderDevelopers} from './developers.js';
 import {permits} from './role-model.js';
 let activeRoleSession=null,permissionObserver=null;
 function restrictRoleUI(){const role=activeRoleSession?.workspaceRole;if(!role||['owner','operator','viewer'].includes(role))return;const formActions={'guided-setup':'application/setup','setup-bind':'application/setup-bind','onboarding-visibility':'application/onboarding','customer-contact':'application/contact','bulk-call-review':'application/bulk-calls','blocked-import':'application/blocked-list','screening-settings':'screening/settings','screening-list':'screening/list','screening-batch':'screening/batch','screening-check':'screening/check','screening-override':'screening/override','upload-flow-audio':'flow-audio','attach-call-flow':'flows/attach','simulate-call-flow':'flows/simulate','email-alert-preferences':'email-alerts'};for(const f of document.querySelectorAll('#dashboard form')){const action=f.dataset.action||formActions[f.id];if(action)f.hidden=!permits(role,action,{kind:f.elements.kind?.value});}const buttons={'save-call-flow':'flows/save','add-flow-step':'flows/save','remove-flow-step':'flows/save','screening-key':'operations/key','report-save':'management/report-view','report-view-delete':'management/delete-report-view'};for(const [id,action] of Object.entries(buttons)){const button=document.getElementById(id);if(button)button.hidden=!permits(role,action);}for(const button of document.querySelectorAll('[data-version],[data-audio],[data-phone]'))button.hidden=!permits(role,button.hasAttribute('data-phone')?'screening/list':'flows/save');}
@@ -34,19 +35,21 @@ async function request(path, data) {
   return result;
 }
 function history(calls, operator) {
-  return `<section><h2>${operator ? 'Call log' : 'Calls and charges'}</h2><p>Total qualified charges <strong>${money(calls.reduce((sum, call) => sum + call.cents, 0))}</strong></p>
+  return `<section><h2>${operator ? 'Call log' : 'Calls and charges'}</h2><p>Total qualified charges <strong>${money(calls.reduce((sum, call) => sum + call.cents+(operator?call.buyer_cents||0:0), 0))}</strong></p>
     <div class="scroll"><table><thead><tr><th>Time</th><th>Site</th><th>Renter</th><th>Source</th><th>Outcome</th><th>Seconds</th><th>Charge</th></tr></thead>
     <tbody>${calls.map(call => `<tr>${[new Date(call.created).toLocaleString(), call.site_name,
       operator ? [call.renter_name, call.simulated_destination].filter(Boolean).join(' · ') : call.renter_name,
       [call.source, call.campaign].filter(Boolean).join(' · '),
       operator && call.simulated_menu_status === 'invalid-digit' ? 'Unrouted · invalid keypad choice' :
         [call.outcome, operator && call.simulated_disclosure ? 'Recording consent: ' + call.simulated_recording_decision : ''].filter(Boolean).join(' · '),
-      call.duration ?? '—', money(call.cents)].map(value => '<td>' + escape(value) + '</td>').join('')}</tr>
+      call.duration ?? '—', money(call.cents+(operator?call.buyer_cents||0:0))].map(value => '<td>' + escape(value) + '</td>').join('')}</tr>
       <tr><td colspan="7"><details><summary>Call details</summary>
       <p>${operator ? '<a href="/call?id=' + encodeURIComponent(call.id) + '">Open call record</a> · ' : ''}
         Call reference ${escape(call.id)} · ${escape(call.tracking_number || call.site_name)}</p>
+      ${operator&&call.protection_result?'<p>Caller challenge: '+escape(call.protection_result)+'</p>':''}
       ${call.qualification_reason?'<p>'+escape(call.qualification_reason)+'</p>':''}
       ${operator&&call.disposition?'<p>Disposition: '+escape(call.disposition)+' · '+escape(call.operator_note||'')+' · '+escape(JSON.parse(call.operator_tags||'[]').join(', '))+'</p>':''}
+      ${operator&&call.direct_network_call?'<p>Buyer: '+escape(call.buyer_name||'Not eligible')+' · '+escape(call.buyer_qualification_reason||'Awaiting settlement')+' · Agreed bid '+money(call.buyer_agreed_rate||0)+' · Minimum '+escape(call.buyer_minimum||0)+' seconds · Buyer charge '+money(call.buyer_cents||0)+(call.buyer_invoice?' · <a href="/invoice?kind=buyer&id='+encodeURIComponent(call.buyer_invoice)+'">Buyer invoice</a>':'')+'</p>':''}
       <p>${call.qualification_minimum == null ? 'No renter billing rule was assigned.' :
         'Agreed rate ' + money(call.agreed_rate) + ' · Minimum ' + call.qualification_minimum + ' seconds'}</p>
       <p>${call.invoice ? 'Invoice ' + escape(call.invoice) : 'No invoice line yet'} · Charge ${money(call.cents)}</p>
@@ -209,7 +212,7 @@ async function renderContent() {
     if (!portal || !['buyer', 'publisher'].includes(kind)) throw Error('Open the partner link provided by your operator.');
     const result = await request('network-portal/' + kind + '/' + encodeURIComponent(portal));
     applyPortalBrand(result.brand);
-    const total = result.calls.reduce((sum, call) => sum + call.cents, 0);
+    const total = result.calls.reduce((sum, call) => sum + call.cents+(operator?call.buyer_cents||0:0), 0);
     app.innerHTML = '<h1>' + escape(result.name) + '</h1><section><h2>' +
       (kind === 'buyer' ? 'Buyer charges' : 'Publisher payout statement') + '</h2><p>Total ' +
       money(total) + '</p>' + networkTable(result.calls, true) + '</section>' +
@@ -271,6 +274,7 @@ async function renderContent() {
     <p>${escape(session.email)} · ${escape(session.role)}</p></div>
     <form id="sign-out"><button>Sign out</button></form></div>
     <p><a href="/app">Rentals and billing</a> · <a href="/activity">Activity</a> · <a href="/communications">Communications</a> · <a href="/network">Buyer and publisher network</a> · <a href="/leads">Web leads</a> · <a href="/analytics">Analytics</a> · <a href="/operations">Operations</a></p><div id="dashboard"></div>`;
+  if(await renderDevelopers({request,escape,session}))return;
   if(await renderBranding({request,escape,session}))return;
   if(await renderPhoneApp({request,escape,session}))return;
   if(await renderOperationsPages({request,escape,session,money}))return;
@@ -324,6 +328,7 @@ async function renderContent() {
     if (call.outcome === 'pending') reason = 'Waiting for call completion.';
     else if (call.outcome === 'unrouted') reason = 'No destination accepted the call.';
     else if (call.outcome === 'missed') reason = 'Call was missed.';
+    else if(call.buyer_qualification_reason)reason=call.buyer_qualification_reason;
     else if (call.qualification_minimum === null) reason = 'No renter billing rule was assigned.';
     else if (call.duration < call.qualification_minimum) reason = 'Answered below the agreed minimum talk time.';
     document.querySelector('#dashboard').innerHTML = '<h2>Call record</h2><p>' + escape(reason) + '</p>' +
@@ -615,6 +620,7 @@ app.addEventListener('submit', async event => {
         data.sites=new FormData(form).getAll('sites');
         data.quarantined=data.quarantined==='true';
       }
+      if(action==='call-protection'){data.enabled=form.elements.enabled.checked;data.threshold=Number(data.threshold);data.window=Number(data.window);}
       if (action === 'workspace-tools/lifecycle/retention') data.days=Number(data.days);
       if (action.startsWith('workspace-tools/lifecycle/invoice-')) [data.kind,data.id]=data.selection.split(':');
       if (action==='workspace-tools/policy/save') {

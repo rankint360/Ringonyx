@@ -16,6 +16,8 @@ import {workspaceRoles} from './roles.mjs';
 import {financeWorkbench} from './finance-workbench.mjs';
 import {phoneApp} from './phone-app.mjs';
 import {branding} from './branding.mjs';
+import {httpMCP,mcpVersions} from './http-mcp.mjs';
+import {callProtection} from './call-protection.mjs';
 import { recovery } from './recovery.mjs';
 import { registration } from './registration.mjs';
 import { numberWorkflows } from './number-workflows.mjs';
@@ -106,7 +108,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -126,8 +128,9 @@ const routes = {
     il.invoice, cc.sid IS NOT NULL AS carrier, ca.campaign, ca.number AS tracking_number,
     sr.destination AS simulated_destination, sr.menu_status AS simulated_menu_status, sr.steps AS routing_steps,
     cx.caller AS caller_number,cx.zip AS caller_zip,ci.source AS imported_from,ci.external_id AS imported_reference,ci.revenue AS historical_revenue,
-    rc.state AS caller_state,qa.reason AS qualification_reason,qa.duplicate_of,an.disposition,an.note AS operator_note,an.tags AS operator_tags,
+    rc.state AS caller_state,cp.result AS protection_result,COALESCE(qa.reason,CASE WHEN cp.result='blocked' THEN 'Caller did not pass the press-1 filter.' END) AS qualification_reason,qa.duplicate_of,an.disposition,an.note AS operator_note,an.tags AS operator_tags,
     fe.revision AS flow_revision,fe.trace AS flow_trace,fe.terminal AS flow_terminal,gd.decision AS group_decision,
+    nce.minimum AS buyer_minimum,nd.bid AS buyer_agreed_rate,nb.name AS buyer_name,COALESCE(nc.revenue,0) AS buyer_cents,nc.id AS direct_network_call,nli.invoice AS buyer_invoice,nq.reason AS buyer_qualification_reason,
     rd.disclosure AS simulated_disclosure, rd.decision AS simulated_recording_decision
     FROM calls c JOIN sites s ON s.id=c.site
     LEFT JOIN assignments a ON a.id=c.assignment LEFT JOIN renters r ON r.id=a.renter
@@ -136,6 +139,8 @@ const routes = {
     LEFT JOIN carrier_calls cc ON cc.call=c.id
     LEFT JOIN call_attribution ca ON ca.call=c.id LEFT JOIN simulated_routes sr ON sr.call=c.id
     LEFT JOIN call_context cx ON cx.call=c.id
+    LEFT JOIN local_network_calls ln ON ln.call=c.id LEFT JOIN network_calls nc ON nc.id=ln.network_call LEFT JOIN buyers nb ON nb.id=nc.buyer LEFT JOIN network_invoice_lines nli ON nli.call=nc.id LEFT JOIN network_qualification nq ON nq.call=nc.id LEFT JOIN network_call_evidence nce ON nce.call=nc.id LEFT JOIN network_decisions nd ON nd.call=nc.id
+    LEFT JOIN call_protection_events cp ON cp.call=c.id
     LEFT JOIN call_report_context rc ON rc.call=c.id
     LEFT JOIN call_qualification_evidence qa ON qa.call=c.id LEFT JOIN call_annotations an ON an.call=c.id
     LEFT JOIN flow_evidence fe ON fe.call=c.id LEFT JOIN group_call_details gd ON gd.call=c.id
@@ -260,17 +265,22 @@ function write(entity, data, account) {
   }
   fail('Unknown endpoint', 404);
 }
+function reserveDirectBuyer(account,site,call,destination,context){
+  if(!destination||query('SELECT id FROM assignments WHERE site=? AND ended IS NULL',site).length)return null;const project=query("SELECT p.party,b.destination,i.input FROM setup_projects p JOIN buyers b ON b.id=p.party LEFT JOIN setup_project_inputs i ON i.project=p.id WHERE p.site=? AND p.account=? AND p.kind='buyer' ORDER BY p.created DESC LIMIT 1",site,account)[0];if(!project)return null;const backup=project.input?JSON.parse(project.input).backup:'';if(destination!==project.destination&&destination!==backup)return null;
+  const reservation=exchange.direct(account,{site,buyer:project.party,reference:'tracking:'+call,caller:context.caller||''});run('INSERT INTO local_network_calls VALUES (?,?)',call,reservation.id);return reservation;
+}
 function simulate(site, source, account, data) {
   if (query('SELECT site FROM number_management WHERE site=? AND quarantined=1',site.id).length) {
     fail('This tracking number is quarantined.',409);
   }
   const decision=previewRouting(account,site.id,{...data,source});
-  const destination = decision.next?.destination ?? null;
+  let destination = decision.next?.destination ?? null;
   const [assignment] = destination ? query(`SELECT a.id FROM assignments a JOIN renters r ON r.id=a.renter
     WHERE a.site=? AND a.ended IS NULL AND r.destination=?`, site.id, destination) : [];
   const id = randomUUID();
   run('INSERT INTO calls VALUES (?, ?, ?, ?, ?, NULL, ?)', id, site.id, assignment?.id ?? null,
-    source, now(), destination ? 'pending' : 'unrouted');
+    source, now(), destination ? 'pending' : decision.menuStatus?.startsWith('blocked-')?'blocked':'unrouted');
+  const direct=reserveDirectBuyer(account,site.id,id,destination,data);if(direct&&direct.outcome!=='pending'){destination=null;decision.steps=decision.steps.map(s=>({...s,attempted:true,reason:'Buyer contract capacity, budget or eligibility unavailable'}));decision.next=null;decision.menuStatus='buyer-unavailable';run("UPDATE calls SET outcome='unrouted',assignment=NULL WHERE id=?",id);}
   routingPlans.snapshot(id, decision);
   flowPlans.snapshot(id,decision);
   if(!destination)alertJobs.event(account,{id:'routing-warning:'+id,type:'workspace.warning',call:{id}});
@@ -285,6 +295,7 @@ function previewRouting(account,site,data){
   if(preview.menuStatus==='blocked-caller')return preview;
   const risk=screeningJobs.route(account,site,data.caller);
   if(risk?.blocked)return {steps:[],next:null,menuStatus:'blocked-screening',screening:risk};
+  if(policies.gate(account,site,data).closed){const closed=policies.apply(account,site,preview.steps,data);closed.steps=workbench.apply(account,closed.steps,data);return {...closed,next:closed.steps.find(step=>!step.attempted)||null,menuStatus:'policy-closed'};}
   const flow=flowPlans.forSite(account,site,data);if(flow)return flow;
   const group=workbench.groupPreview(account,site,data);if(group)return group;
   if(preview.menuStatus==='invalid-digit')return preview;
@@ -292,10 +303,25 @@ function previewRouting(account,site,data){
   return {...preview,...policies.apply(account,site,preview.steps,data)};
 }
 function arrive(site, source, live = false, context = {}) {
+  const account=site.account||query('SELECT account FROM sites WHERE id=?',site.id)[0].account,caller=typeof context.caller==='string'&&/^\+[1-9]\d{7,14}$/.test(context.caller)?context.caller:'';
+  const listed=caller&&query('SELECT value FROM caller_lists WHERE account=? AND value=? AND blocked=1',account,caller).length,risk=caller?screeningJobs.route(account,site.id,caller):null;
+  if(listed||risk?.blocked){const id=randomUUID();run('INSERT INTO calls VALUES (?,?,NULL,?,?,NULL,?)',id,site.id,source,now(),'blocked');run('INSERT INTO call_context VALUES (?,?,?)',id,caller,'');routingPlans.snapshot(id,{steps:[],next:null,menuStatus:listed?'blocked-caller':'blocked-screening'});applicationJobs.snapshot(id,account,context);pixels.emit(account,id,'incoming');return {id,destination:null};}
   if (query('SELECT site FROM number_management WHERE site=? AND quarantined=1',site.id).length) {
     const id=randomUUID();
     run('INSERT INTO calls VALUES (?,?,NULL,?,?,NULL,?)',id,site.id,source,now(),'unrouted');
     return {id,destination:null};
+  }
+  const buyerProject=query("SELECT id FROM setup_projects WHERE site=? AND account=? AND kind='buyer'",site.id,account)[0];
+  if(buyerProject&&!query('SELECT id FROM assignments WHERE site=? AND ended IS NULL',site.id).length){
+    // Live graph/media and simultaneous execution need a carrier executor; fail closed here.
+    const complex=query('SELECT site FROM site_flows WHERE site=? UNION SELECT site FROM site_target_groups WHERE site=?',site.id,site.id).length;
+    const decision=complex?{steps:[],next:null,menuStatus:'carrier-executor-required'}:previewRouting(account,site.id,context);
+    let destination=decision.next?.destination||null;
+    if(live&&destination&&query('SELECT v.site FROM voice_numbers v JOIN sites s ON s.id=v.site WHERE s.number=?',destination).length)destination=null;
+    const id=randomUUID();run('INSERT INTO calls VALUES (?,?,NULL,?,?,NULL,?)',id,site.id,source,now(),destination?'pending':'unrouted');
+    const reservation=reserveDirectBuyer(account,site.id,id,destination,context);if(!reservation||reservation.outcome!=='pending'){destination=null;run("UPDATE calls SET outcome='unrouted' WHERE id=?",id);}
+    if(!destination){decision.next=null;decision.steps=decision.steps.map(step=>({...step,attempted:true,reason:'Buyer unavailable or unsupported carrier route'}));}
+    routingPlans.snapshot(id,decision);workbench.snapshot(account,id,destination,decision);run('INSERT INTO call_context VALUES (?,?,?)',id,caller,'');applicationJobs.snapshot(id,account,context);pixels.emit(account,id,'incoming');if(destination)phoneJobs.incoming(account,id);return {id,destination};
   }
   const [assignment] = query(`SELECT a.id, r.destination FROM assignments a
     JOIN renters r ON r.id=a.renter WHERE a.site=? AND a.ended IS NULL
@@ -305,32 +331,32 @@ function arrive(site, source, live = false, context = {}) {
   const id = randomUUID();
   run('INSERT INTO calls VALUES (?, ?, ?, ?, ?, NULL, ?)', id, site.id,
     assignment?.id ?? null, source, now(), assignment ? 'pending' : 'unrouted');
-  const caller=typeof context.caller==='string' && /^\+[1-9]\d{7,14}$/.test(context.caller) ? context.caller:'';
   run('INSERT INTO call_context VALUES (?,?,?)',id,caller,'');
-  const account=query('SELECT account FROM sites WHERE id=?',site.id)[0].account;applicationJobs.snapshot(id,account,context);if(assignment)phoneJobs.incoming(account,id);
+  applicationJobs.snapshot(id,account,context);pixels.emit(account,id,'incoming');if(assignment)phoneJobs.incoming(account,id);
   return { id, destination: assignment?.destination ?? null };
 }
 function complete(id, data, account) {
   const duration = whole(data.duration, 86400);
   if (!['answered', 'missed'].includes(data.outcome)) fail('Invalid outcome');
-  const [call] = query(`SELECT c.*, a.rate, a.minimum, COALESCE(ch.cents, 0) AS cents
+  const [call] = query(`SELECT c.*, a.rate, a.minimum, COALESCE(ch.cents, 0) AS cents,(SELECT n.revenue FROM local_network_calls l JOIN network_calls n ON n.id=l.network_call WHERE l.call=c.id) AS buyer_cents
     FROM calls c LEFT JOIN assignments a ON a.id=c.assignment
     LEFT JOIN charges ch ON ch.call=c.id JOIN sites s ON s.id=c.site WHERE c.id=? AND s.account=?`, id, account);
   if (!call) fail('Unknown call', 404);
-  if (call.outcome === data.outcome && call.duration === duration) return { cents: call.cents };
+  if (call.outcome === data.outcome && call.duration === duration) return { cents: call.cents,...(call.buyer_cents!==null?{buyerCents:call.buyer_cents}: {}) };
   if (call.outcome !== 'pending') fail('Call cannot be finalized', 409);
   const qualification=applicationJobs.qualification({...call,outcome:data.outcome,duration},account);
   const cents = qualification.billable ? call.rate : 0;
   run('UPDATE calls SET outcome=?, duration=? WHERE id=?', data.outcome, duration, id);
   run('INSERT INTO call_completion_times VALUES (?, ?)', id, now());
   if (cents) run('INSERT INTO charges VALUES (?, ?)', id, cents);
+  const link=query('SELECT network_call FROM local_network_calls WHERE call=?',id)[0];const buyerSettlement=link?exchange.write(account,'complete',{call:link.network_call,outcome:data.outcome,seconds:duration},true):null;
   if(data.outcome==='answered')pixels.emit(account,id,'connected');
-  if(cents)pixels.emit(account,id,'converted');
-  queueEvent(account,{id:'call-completed:'+id,type:'call.completed',call:{id,outcome:data.outcome,duration,cents,source:call.source}});
-  return { cents };
+  if(cents||buyerSettlement?.revenue)pixels.emit(account,id,'converted');
+  queueEvent(account,{id:'call-completed:'+id,type:'call.completed',call:{id,outcome:data.outcome,duration,cents,buyerCents:buyerSettlement?.revenue||0,revenueCents:cents+(buyerSettlement?.revenue||0),source:call.source}});
+  return {cents,...(buyerSettlement?{buyerCents:buyerSettlement.revenue}:{})};
 }
 const handleVoice = voiceHandler({
-  query, run, transaction, arrive, complete, fail, readBody,
+  query, run, transaction, arrive, complete, fail, readBody,challenge:(account,site)=>spikeJobs.required(account,site),onChallenge:(account,call,result)=>{spikeJobs.record(account,call,result);if(result==='blocked')exchange.cancelDirect(account,call);ops.audit({account,email:'system:call-protection'},'caller-challenge/'+result);},
   config: { token: process.env.TWILIO_AUTH_TOKEN, sid: process.env.TWILIO_ACCOUNT_SID, base: process.env.RINGONYX_VOICE_ORIGIN }
 });
 const invoices = billing({ query, run, transaction, id: randomUUID, now, fail });
@@ -360,7 +386,9 @@ const ops = operations(db, { query, run, transaction, required, fail, now, addSi
     }
   },
   readSites: account => query(routes.sites, account),
-  campaigns: account => insights.report(account).campaigns });
+  campaigns: account => insights.report(account).campaigns,
+  onAuthorize:account=>{if(query("SELECT account FROM platform_review WHERE account=? AND state<>'approved'",account).length)fail('Workspace API access is paused.',403);},
+  readers:{calls:account=>query(routes.calls+' WHERE s.account=? ORDER BY c.created DESC',account),numbers:account=>query('SELECT s.id,s.name,s.number,COALESCE(m.quarantined,0) AS quarantined,COALESCE(m.monthly_cents,0) AS monthly_cents FROM sites s LEFT JOIN number_management m ON m.site=s.id WHERE s.account=? ORDER BY s.name',account),reports:account=>{const report=insights.report(account);return {campaigns:report.campaigns,network:report.network};},config:account=>({sites:query(routes.sites,account),routes:routingPlans.list(account),policies:policies.list(account),targets:workbench.read(account).targets})} });
 const permissions=workspaceRoles(db,{query,run,fail});
 const manager = management(db, { query, run, transaction, required, fail, now });
 const shop = commerce(db, { query, run, transaction, required, whole, fail, now });
@@ -369,6 +397,7 @@ const deliveries = delivery(db, { query, run, transaction, required, fail, now }
   if (!query('SELECT id FROM '+table+' WHERE id=? AND account=?',result.request,account).length) fail('Unknown provider request.',404);
   return result.type==='carrier'?numbers.event(result):result.type==='bid'?bidAuctions.event(result):intelligenceJobs.event(result);
 },recording:(account,id)=>life.recording(account,id),phoneSubscription:(account,id)=>phoneJobs.subscription(account,id),expirePush:(account,id)=>phoneJobs.expire(account,id),emailBrand:account=>brandJobs.public(account)});
+const spikeJobs=callProtection(db,{query,run,fail,now});
 const brandJobs=branding(db,{query,run,transaction,required,fail,now},{reservedHosts:[adminHost,process.env.RINGONYX_PUBLIC_HOST,process.env.RINGONYX_APP_HOST].filter(Boolean)});
 const phoneJobs=phoneApp(db,{query,run,transaction,required,fail,now,deliveries});
 const alertJobs=emailAlerts(db,{query,run,transaction,fail,now,deliveries});
@@ -388,7 +417,7 @@ const financeJobs=financeWorkbench(db,{query,run,transaction,required,fail,now,i
 const applicationJobs=application(db,{query,run,transaction,required,whole,phone,fail,now,write,shop,exchange,invoices,workbench,comms});
 const bidAuctions=auctions(db,{query,run,transaction,required,whole,fail,now,deliveries,exchange});
 if (process.argv[2] === '--maintenance') {
-  alertJobs.schedule();
+  alertJobs.schedule();historyImports.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);
     bidAuctions.expire(account.id);
@@ -408,6 +437,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
+      historyImports.expire();
       try { alertJobs.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
@@ -434,7 +464,7 @@ const pageAliases={
   '/settings/account':'/settings','/settings/team':'/settings?tab=team',
   '/settings/security':'/settings?tab=login',
   '/settings/plan':'/settings?tab=billing','/settings/payments':'/invoices',
-  '/settings/integrations':'/settings?tab=integrations','/settings/developers':'/operations'
+  '/settings/integrations':'/settings?tab=integrations','/settings/developer-legacy':'/operations'
 };
 const assets = {
   '/settings/email-alerts':['index.html','text/html'],
@@ -456,6 +486,8 @@ const assets = {
   '/operations-pages.js':['operations-pages.js','text/javascript'],
   '/settings/branding':['index.html','text/html'],
   '/branding.js':['branding.js','text/javascript'],
+  '/settings/developers':['index.html','text/html'],
+  '/developers.js':['developers.js','text/javascript'],
   '/settings/phone-app':['index.html','text/html'],
   '/phone-app.js':['phone-app.js','text/javascript'],
   '/phone-sw.js':['phone-sw.js','text/javascript'],
@@ -593,8 +625,19 @@ const server = createServer(async (req, res) => {
       query('SELECT 1');
       return json({ status: 'ok' });
     }
+    if(pathname==='/mcp'){
+      if(req.headers.origin&&req.headers.origin!==(production?'https://':'http://')+req.headers.host)fail('MCP origin is not allowed.',403);
+      const key=ops.authorize(req);if(req.method!=='POST'){res.setHeader('Allow','POST');return json({error:'Stateless MCP accepts POST only.'},405);}
+      const version=req.headers['mcp-protocol-version'];if(version&&!mcpVersions.includes(version))fail('Unsupported MCP protocol version.',400);
+      const accept=String(req.headers.accept||'');if(!accept.includes('application/json')||!accept.includes('text/event-stream'))fail('MCP Accept must include application/json and text/event-stream.',406);
+      const response=httpMCP(await body(req),key,ops);if(response.status===202){res.writeHead(202);return res.end();}return json(response.body,response.status);
+    }
+    if(req.method==='POST'&&['/api/v1/sites','/api/v1/routing'].includes(pathname)){
+      if(req.headers.origin&&req.headers.origin!==(production?'https://':'http://')+req.headers.host)fail('Request origin does not match this site.',403);
+      const key=ops.authorize(req,'config:write'),input=await body(req);return json(transaction(()=>{const result=pathname.endsWith('/sites')?addSite(key.account,input):routingPlans.save(key.account,required(input.site,'site'),input.routes);ops.audit({account:key.account,email:'api-key:'+key.id},pathname);return result;}),pathname.endsWith('/sites')?201:200);
+    }
     if(req.method==='POST'&&pathname==='/api/v1/screen'){const key=ops.authorize(req,'screen');return json({data:screeningJobs.api(key.account,(await body(req,100000)).phones)});}
-    if (req.method === 'GET' && ['/api/v1/sites', '/api/v1/campaigns', '/api/v1/scopes'].includes(pathname)) {
+    if (req.method === 'GET' && ['/api/v1/sites','/api/v1/campaigns','/api/v1/calls','/api/v1/numbers','/api/v1/reports','/api/v1/config','/api/v1/scopes'].includes(pathname)) {
       return json(ops.resource(req, pathname === '/api/v1/scopes' ? null : pathname.split('/').at(-1)));
     }
     const visitor = /^\/tracking\/([\w-]+)$/.exec(pathname);
@@ -602,7 +645,7 @@ const server = createServer(async (req, res) => {
       res.setHeader('Access-Control-Allow-Origin', '*');
       return json(tracking.lease(visitor[1], await body(req)));
     }
-    if (pathname === '/webhooks/twilio/voice' && query("SELECT key FROM platform_settings WHERE key='voice' AND value='paused'").length) {
+    if (['/webhooks/twilio/voice','/webhooks/twilio/voice/challenge'].includes(pathname) && query("SELECT key FROM platform_settings WHERE key='voice' AND value='paused'").length) {
       fail('Inbound voice is paused.', 503);
     }
     if (await handleVoice(req, res, pathname)) return;
@@ -752,6 +795,8 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && user.role === 'viewer') fail('This account has read-only access.', 403);
     if (user.renter) fail('Use your renter portal.', 403);
+    if(req.method==='GET'&&pathname==='/api/call-protection')return json(spikeJobs.read(user.account));
+    if(req.method==='POST'&&pathname==='/api/call-protection')return json(spikeJobs.save(user,await body(req)));
     if(req.method==='GET'&&pathname==='/api/branding')return json(permissions.model[permissions.role(user)]?.includes('settings')?brandJobs.read(user.account):{brand:brandJobs.public(user.account),assets:[],domains:[]});
     if(req.method==='PUT'&&pathname==='/api/branding/upload'){const bytes=await readBodyBytes(req,2*1024*1024);return json(brandJobs.upload(user,new URL(req.url,'http://localhost').searchParams.get('kind'),String(req.headers['content-type']||'').split(';')[0],bytes));}
     if(req.method==='POST'&&pathname.startsWith('/api/branding/'))return json(await brandJobs.write(user,pathname.slice('/api/branding/'.length),await body(req)));

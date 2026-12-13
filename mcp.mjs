@@ -34,9 +34,9 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
     else if (method === 'ping') result = {};
     else if (method === 'resources/list') {
       const scopes = await resource('scopes');
-      result = { resources: scopes.resources.map(name => ({ uri: uri(name), name, mimeType: 'application/json' })) };
+      result = { resources: scopes.resources.filter(name=>['sites','campaigns','calls','numbers','reports','config'].includes(name)).map(name => ({ uri: uri(name), name, mimeType: 'application/json' })) };
     } else if (method === 'resources/read') {
-      const name = ['sites','campaigns'].find(value => uri(value) === params?.uri);
+      const name = ['sites','campaigns','calls','numbers','reports','config'].find(value => uri(value) === params?.uri);
       if (!name) throw Error('Unknown Ringonyx resource.');
       result = { contents: [{ uri: uri(name), mimeType: 'application/json', text: JSON.stringify(await resource(name)) }] };
     } else {

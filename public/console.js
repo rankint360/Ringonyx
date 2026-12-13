@@ -144,8 +144,8 @@ export async function renderConsole({ request, escape: e, money, history, sessio
     const draw = () => {
       filtered = dateFilter();
       const answered = filtered.filter(call => call.outcome === 'answered');
-      const revenue = filtered.reduce((sum, call) => sum + call.cents, 0);
-      const billable = filtered.filter(call => call.cents > 0).length;
+      const revenue = filtered.reduce((sum, call) => sum + call.cents+(call.buyer_cents||0), 0);
+      const billable = filtered.filter(call => call.cents+(call.buyer_cents||0) > 0).length;
       const groups = new Map();
       for (const call of filtered) {
         const day = businessDay(call.created, timezone);
@@ -163,7 +163,7 @@ export async function renderConsole({ request, escape: e, money, history, sessio
           panel('<small>' + label + '</small><strong class="metric">' + value + '</strong>')).join('') + '</div>' +
         (overview?panel('<h3>Needs attention</h3><div class="attention-grid">'+[['Open disputes',overview.openDisputes],['Targets at capacity',overview.fullTargets],['Missed calls today',calls.filter(c=>c.outcome==='missed'&&businessDay(c.created,timezone)===today).length],['Unrouted calls today',calls.filter(c=>c.outcome==='unrouted'&&businessDay(c.created,timezone)===today).length],['Overdue invoices',overdue]].map(([label,count])=>'<p>'+e(label)+' <strong>'+count+'</strong></p>').join('')+'</div>')+panel('<h3>Money</h3><p>Recorded call, network, booking and invoiced-rent revenue <strong>'+money(earned)+'</strong></p><p>Publisher payouts -'+money(payouts)+'</p><p>Recorded usage cost -'+money(cost)+'</p><strong>Recorded profit '+money(earned-payouts-cost)+'</strong><p>Unrecorded provider costs, taxes and subscriptions are excluded.</p>'):'')+
         '<div class="report-grid">' + panel('<h3>Calls per day</h3>' + chart) +
-        panel('<h3>What happened to calls</h3>' + ['answered', 'missed', 'pending', 'unrouted'].map(outcome =>
+        panel('<h3>What happened to calls</h3>' + ['answered', 'missed', 'pending', 'unrouted','blocked'].map(outcome =>
           '<p class="outcome-row"><span>' + outcome + '</span><b>' + filtered.filter(call => call.outcome === outcome).length + '</b></p>').join('')) + '</div>' +
         panel(heatmap(filtered)) +
         (path === '/reports' ? panel('<h3>Group results</h3><select id="report-group" aria-label="Group results">' +
@@ -182,8 +182,8 @@ export async function renderConsole({ request, escape: e, money, history, sessio
             const key = call[groupControl.value] || 'Unassigned';
             const row = totals.get(key) || { calls: 0, billable: 0, revenue: 0 };
             row.calls++;
-            row.billable += Number(call.cents > 0);
-            row.revenue += call.cents;
+            row.billable += Number(call.cents+(call.buyer_cents||0) > 0);
+            row.revenue += call.cents+(call.buyer_cents||0);
             totals.set(key, row);
           }
           document.querySelector('#group-results').innerHTML = table(['Group', 'Calls', 'Billable', 'Revenue'],
@@ -201,14 +201,14 @@ export async function renderConsole({ request, escape: e, money, history, sessio
       dashboard.innerHTML = '<nav class="settings-tabs"><a href="/calls">Call log</a><a href="/live">Live now</a><a href="/dialer">Dialer</a><a href="/calls/import">Import history</a><a href="/calls/bulk">Bulk review</a></nav>'+title('Call log', 'Inspect incoming calls and qualified charges') + tools +
       panel('<div class="console-toolbar"><input id="call-search" placeholder="Search site, source or destination" aria-label="Search calls">' +
         '<select id="outcome" aria-label="Call status"><option value="">Any status</option>' +
-        ['answered', 'missed', 'pending', 'unrouted'].map(x => '<option>' + x + '</option>').join('') +
+        ['answered', 'missed', 'pending', 'unrouted','blocked'].map(x => '<option>' + x + '</option>').join('') +
         '</select><select id="billable" aria-label="Billable"><option value="">All calls</option><option value="yes">Billable</option><option value="no">Not billable</option></select></div><div id="call-results"></div>');
     const draw = () => {
       const search = document.querySelector('#call-search').value.toLowerCase();
       const outcome = document.querySelector('#outcome').value;
       const billable = document.querySelector('#billable').value;
       filtered = dateFilter().filter(call => (!outcome || call.outcome === outcome) &&
-        (!billable || (call.cents > 0) === (billable === 'yes')) &&
+        (!billable || (call.cents+(call.buyer_cents||0) > 0) === (billable === 'yes')) &&
         [call.site_name, call.source, call.simulated_destination,call.caller_number,call.caller_zip].join(' ').toLowerCase().includes(search));
       document.querySelector('#call-results').innerHTML = history(filtered, true);
       applyColumns();

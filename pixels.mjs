@@ -31,7 +31,9 @@ export function trackingPixels(db,{query,run,transaction,required,fail,now,deliv
       });
     },
     emit(account,call,event){
-      const row=query(`SELECT c.*,s.name AS campaign,s.number,COALESCE(ch.cents,0) AS revenue FROM calls c JOIN sites s ON s.id=c.site LEFT JOIN charges ch ON ch.call=c.id WHERE c.id=? AND s.account=?`,call,account)[0];
+      const hasDirect=query("SELECT name FROM sqlite_master WHERE type='table' AND name='local_network_calls'").length;
+      const directRevenue=hasDirect?'COALESCE((SELECT n.revenue FROM local_network_calls l JOIN network_calls n ON n.id=l.network_call WHERE l.call=c.id),0)':'0';
+      const row=query(`SELECT c.*,s.name AS campaign,s.number,COALESCE(ch.cents,0)+${directRevenue} AS revenue FROM calls c JOIN sites s ON s.id=c.site LEFT JOIN charges ch ON ch.call=c.id WHERE c.id=? AND s.account=?`,call,account)[0];
       if(!row)return;
       const context=query('SELECT context FROM call_marketing_context WHERE call=?',call)[0];
       const tags=context?JSON.parse(context.context):{};
