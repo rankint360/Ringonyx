@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 export function attribution(db, { query, run, transaction, fail, phone }) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS tracking_pool_daily (site TEXT NOT NULL REFERENCES sites(id),outcome TEXT NOT NULL,day TEXT NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(site,outcome,day));
     CREATE TABLE IF NOT EXISTS lease_marketing_context (
       number TEXT PRIMARY KEY REFERENCES tracking_pool(number) ON DELETE CASCADE,
       visitor TEXT NOT NULL, context TEXT NOT NULL
@@ -55,10 +56,11 @@ export function attribution(db, { query, run, transaction, fail, phone }) {
         const [existing] = query(`SELECT l.number, l.expires FROM number_leases l
           JOIN tracking_pool p ON p.number=l.number
           WHERE p.site=? AND l.visitor=? AND l.expires>? ORDER BY l.expires DESC LIMIT 1`, site, visitor, now);
-        if (existing) return { visitor, number: existing.number, fallback: record.number, expires: existing.expires, dynamic: true };
+        const event=outcome=>run('INSERT INTO tracking_pool_daily VALUES (?,?,?,1) ON CONFLICT(site,outcome,day) DO UPDATE SET count=count+1',site,outcome,new Date(now).toISOString().slice(0,10));
+        if (existing) {event('reused');return { visitor, number: existing.number, fallback: record.number, expires: existing.expires, dynamic: true };}
         const [available] = query(`SELECT p.number FROM tracking_pool p LEFT JOIN number_leases l ON l.number=p.number
           WHERE p.site=? AND (l.number IS NULL OR l.expires<=?) ORDER BY p.number LIMIT 1`, site, now);
-        if (!available) return { visitor, number: record.number, dynamic: false };
+        if (!available) {event('exhausted');return { visitor, number: record.number, dynamic: false };}
         run(`INSERT INTO number_leases VALUES (?, ?, ?, ?, ?) ON CONFLICT(number) DO UPDATE SET
           visitor=excluded.visitor, source=excluded.source, campaign=excluded.campaign, expires=excluded.expires`,
         available.number, visitor, clean(data.source) || 'Direct', clean(data.campaign), expires);
@@ -70,6 +72,7 @@ export function attribution(db, { query, run, transaction, fail, phone }) {
           try { const url=new URL(data[key]); if (['http:','https:'].includes(url.protocol)) context[key]=url.origin+url.pathname.slice(0,1000); } catch {}
         }
         run('INSERT INTO lease_marketing_context VALUES (?,?,?) ON CONFLICT(number) DO UPDATE SET visitor=excluded.visitor,context=excluded.context',available.number,visitor,JSON.stringify(context));
+        event('assigned');
         return { visitor, number: available.number, fallback: record.number, expires, dynamic: true };
       });
     },

@@ -5,6 +5,9 @@ import { commerce } from './commerce.mjs';
 import { delivery } from './delivery.mjs';
 import { lifecycle } from './lifecycle.mjs';
 import { routingPolicies } from './routing-policy.mjs';
+import { routingWorkbench } from './routing-workbench.mjs';
+import { trackingPixels } from './pixels.mjs';
+import {callImport} from './call-import.mjs';
 import { recovery } from './recovery.mjs';
 import { registration } from './registration.mjs';
 import { numberWorkflows } from './number-workflows.mjs';
@@ -95,7 +98,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/dates.js', '/console.css',
+const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -114,11 +117,12 @@ const routes = {
     COALESCE(ch.cents, 0) AS cents, a.minimum AS qualification_minimum, a.rate AS agreed_rate,
     il.invoice, cc.sid IS NOT NULL AS carrier, ca.campaign, ca.number AS tracking_number,
     sr.destination AS simulated_destination, sr.menu_status AS simulated_menu_status, sr.steps AS routing_steps,
-    cx.caller AS caller_number,cx.zip AS caller_zip,
+    cx.caller AS caller_number,cx.zip AS caller_zip,ci.source AS imported_from,ci.external_id AS imported_reference,ci.revenue AS historical_revenue,
     rd.disclosure AS simulated_disclosure, rd.decision AS simulated_recording_decision
     FROM calls c JOIN sites s ON s.id=c.site
     LEFT JOIN assignments a ON a.id=c.assignment LEFT JOIN renters r ON r.id=a.renter
     LEFT JOIN charges ch ON ch.call=c.id LEFT JOIN invoice_lines il ON il.call=c.id
+    LEFT JOIN call_import_entries ci ON ci.call=c.id
     LEFT JOIN carrier_calls cc ON cc.call=c.id
     LEFT JOIN call_attribution ca ON ca.call=c.id LEFT JOIN simulated_routes sr ON sr.call=c.id
     LEFT JOIN call_context cx ON cx.call=c.id
@@ -163,13 +167,13 @@ function billingPeriod(value) {
   if (typeof value !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) fail('Enter a billing month in YYYY-MM format.');
   return value;
 }
-async function readBody(req) {
+async function readBody(req,maximum=16384) {
   const decoder = new StringDecoder('utf8');
   let bytes = 0;
   let input = '';
   for await (const part of req.iterator({ destroyOnReturn: false })) {
     bytes += part.length;
-    if (bytes > 16384) {
+    if (bytes > maximum) {
       req.resume();
       fail('Request too large', 413);
     }
@@ -177,8 +181,8 @@ async function readBody(req) {
   }
   return input + decoder.end();
 }
-async function body(req) {
-  const input = await readBody(req);
+async function body(req,maximum=16384) {
+  const input = await readBody(req,maximum);
   let data;
   try { data = JSON.parse(input); } catch { fail('Invalid JSON'); }
   if (!data || typeof data !== 'object' || Array.isArray(data)) fail('Expected a JSON object');
@@ -225,11 +229,13 @@ function write(entity, data, account) {
       if (match) {
         const call = simulate(match, match.source ?? 'Unattributed', account, data);
         tracking.snapshot(call.id, number, match);
+        pixels.emit(account,call.id,'incoming');
         return call;
       }
       const [site] = query('SELECT id FROM sites WHERE number=? AND account=?', number, account);
       if (!site) fail('Unknown tracking number', 404);
-      return simulate(site, required(data.source, 'source'), account, data);
+      const call=simulate(site, required(data.source, 'source'), account, data);
+      pixels.emit(account,call.id,'incoming');return call;
     });
   }
   fail('Unknown endpoint', 404);
@@ -239,6 +245,7 @@ function simulate(site, source, account, data) {
     fail('This tracking number is quarantined.',409);
   }
   const preview = routingPlans.preview(account, site.id, data.failed ?? [], data.digit, data.scenario, data.caller);
+  preview.steps=workbench.apply(account,preview.steps,data);
   const decision = preview.menuStatus === 'blocked-caller' || preview.menuStatus === 'invalid-digit'
     ? preview : { ...preview, ...policies.apply(account, site.id, preview.steps, data) };
   const destination = decision.next?.destination ?? null;
@@ -248,6 +255,7 @@ function simulate(site, source, account, data) {
   run('INSERT INTO calls VALUES (?, ?, ?, ?, ?, NULL, ?)', id, site.id, assignment?.id ?? null,
     source, now(), destination ? 'pending' : 'unrouted');
   routingPlans.snapshot(id, decision);
+  workbench.snapshot(account,id,destination);
   run('INSERT INTO call_context VALUES (?,?,?)',id,data.caller ? phone(data.caller):'',typeof data.zip==='string'?data.zip:'');
   const recording = comms.simulateRecording(id, site.id, destination, data.recordingConsent);
   return { id, destination, recording };
@@ -283,6 +291,8 @@ function complete(id, data, account) {
   run('UPDATE calls SET outcome=?, duration=? WHERE id=?', data.outcome, duration, id);
   run('INSERT INTO call_completion_times VALUES (?, ?)', id, now());
   if (cents) run('INSERT INTO charges VALUES (?, ?)', id, cents);
+  if(data.outcome==='answered')pixels.emit(account,id,'connected');
+  if(cents)pixels.emit(account,id,'converted');
   queueEvent(account,{id:'call-completed:'+id,type:'call.completed',call:{id,outcome:data.outcome,duration,cents,source:call.source}});
   return { cents };
 }
@@ -323,9 +333,12 @@ const deliveries = delivery(db, { query, run, transaction, required, fail, now }
   if (!query('SELECT id FROM '+table+' WHERE id=? AND account=?',result.request,account).length) fail('Unknown provider request.',404);
   return result.type==='carrier'?numbers.event(result):result.type==='bid'?bidAuctions.event(result):intelligenceJobs.event(result);
 },recording:(account,id)=>life.recording(account,id)});
+const pixels=trackingPixels(db,{query,run,transaction,required,fail,now,deliveries});
+const historyImports=callImport(db,{query,run,transaction,required,fail,now});
 const resets = recovery(db, { query, run, transaction, required, fail, now, deliveries });
 const signup = registration(db, {query,run,transaction,required,fail,now,deliveries});
 const policies = routingPolicies(db, { query, run, required, whole, fail });
+const workbench=routingWorkbench(db,{query,run,transaction,fail,now,routes:routingPlans});
 const life = lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries });
 const numbers = numberWorkflows(db,{query,run,transaction,required,whole,fail,now,shop,deliveries,addSite,
   enable:(site,source)=>enableNumber(db,site,source)});
@@ -367,7 +380,33 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
   db.close();
   process.exit(0);
 }
+const pageAliases={
+  '/dashboard':'/overview','/sites':'/websites','/clients':'/renters','/routing':'/handling',
+  '/wallet':'/workspace-tools?tab=commerce','/rtb':'/workspace-tools?tab=auctions',
+  '/blocklist':'/handling?tab=lists','/flows':'/handling?tab=flows',
+  '/numbers/buy':'/workspace-tools?tab=numbers','/numbers/port':'/workspace-tools?tab=numbers',
+  '/payouts':'/invoices?tab=payouts','/disputes':'/invoices?tab=disputes',
+  '/settings/account':'/settings','/settings/team':'/settings?tab=team',
+  '/settings/activity':'/activity','/settings/security':'/settings?tab=login',
+  '/settings/plan':'/settings?tab=billing','/settings/payments':'/invoices',
+  '/settings/integrations':'/settings?tab=integrations','/settings/developers':'/operations'
+};
 const assets = {
+  '/targets': ['index.html','text/html'],
+  '/targets/new': ['index.html','text/html'],
+  '/targets/groups': ['index.html','text/html'],
+  '/value-lists': ['index.html','text/html'],
+  '/workbench.js': ['workbench.js','text/javascript'],
+  '/settings/tracking-pixels': ['index.html','text/html'],
+  '/settings/logins': ['index.html','text/html'],
+  '/integration-workbench.js': ['integration-workbench.js','text/javascript'],
+  '/live': ['index.html','text/html'],
+  '/reports/dial-insights': ['index.html','text/html'],
+  '/reports/number-pools': ['index.html','text/html'],
+  '/insights': ['index.html','text/html'],
+  '/diagnostics.js': ['diagnostics.js','text/javascript'],
+  '/calls/import': ['index.html','text/html'],
+  '/call-import.js': ['call-import.js','text/javascript'],
   '/workspace-tools': ['index.html', 'text/html'],
   '/reset': ['index.html', 'text/html'],
   '/register': ['index.html', 'text/html'],
@@ -416,7 +455,7 @@ const assets = {
 const routeHost=hostRouting({enabled:production,
   publicHost:process.env.RINGONYX_PUBLIC_HOST || 'ringonyx.com',
   appHost:process.env.RINGONYX_APP_HOST || 'app.ringonyx.com',
-  customerPages:new Set(Object.entries(assets).filter(([path,[file]])=>file==='index.html' && path!=='/admin').map(([path])=>path))});
+  customerPages:new Set([...Object.entries(assets).filter(([path,[file]])=>file==='index.html' && path!=='/admin').map(([path])=>path),...Object.keys(pageAliases)])});
 const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -441,6 +480,12 @@ const server = createServer(async (req, res) => {
       if (!hostAction.location) fail('Unknown endpoint',hostAction.status);
       res.writeHead(hostAction.status,{Location:hostAction.location});
       return res.end();
+    }
+    if(Object.hasOwn(pageAliases,pathname)){
+      if(!['GET','HEAD'].includes(req.method))fail('Unknown endpoint',404);
+      const target=new URL(pageAliases[pathname],'http://localhost');
+      for(const [key,value] of new URL(req.url,'http://localhost').searchParams)if(!target.searchParams.has(key))target.searchParams.append(key,value);
+      res.writeHead(302,{Location:target.pathname+target.search});return res.end();
     }
     if (req.method === 'POST' && ['/webhooks/ringonyx/payment','/webhooks/ringonyx/events'].includes(pathname)) {
       const secret = process.env.RINGONYX_PAYMENT_EVENT_SECRET;
@@ -619,6 +664,47 @@ const server = createServer(async (req, res) => {
         revisions:routingPlans.revisions(user.account),numbers:numbers.read(user.account),intelligence:intelligenceJobs.read(user.account),
         auctions:bidAuctions.read(user.account) });
     }
+    if(req.method==='GET'&&pathname==='/api/routing-workbench')return json(workbench.read(user.account));
+    if(req.method==='GET'&&pathname==='/api/call-import')return json(historyImports.read(user.account));
+    if(req.method==='POST'&&pathname.startsWith('/api/call-import/')){
+      const result=historyImports.write(user,pathname.slice('/api/call-import/'.length),await body(req,2500000));
+      ops.audit(user,pathname);return json(result);
+    }
+    if(req.method==='GET'&&pathname==='/api/diagnostics'){
+      return json({targets:workbench.status(user.account),
+        pools:query(`SELECT s.id,s.name,COUNT(p.number) AS numbers,COUNT(l.number) AS leased FROM sites s LEFT JOIN tracking_pool p ON p.site=s.id LEFT JOIN number_leases l ON l.number=p.number AND l.expires>? WHERE s.account=? GROUP BY s.id`,Date.now(),user.account),
+        poolEvents:query(`SELECT e.site,e.outcome,e.day,e.count FROM tracking_pool_daily e JOIN sites s ON s.id=e.site WHERE s.account=? ORDER BY e.day DESC LIMIT 2000`,user.account),
+        intelligence:intelligenceJobs.read(user.account),
+        attempts:query(`SELECT c.id,c.site,c.outcome,c.duration,c.created,s.name,r.destination,r.steps FROM calls c JOIN sites s ON s.id=c.site JOIN simulated_routes r ON r.call=c.id WHERE s.account=? ORDER BY c.created DESC LIMIT 5000`,user.account)});
+    }
+    if(req.method==='GET'&&pathname==='/api/search'){
+      const term=(new URL(req.url,'http://localhost').searchParams.get('q')||'').trim().toLowerCase();
+      if(term.length<2)return json([]);
+      if(term.length>80)fail('Search is too long.');
+      const results=[];
+      for(const row of query('SELECT id,name,number FROM sites WHERE account=? AND instr(lower(name || number),?)>0 ORDER BY name LIMIT 6',user.account,term))results.push({kind:'Tracking number',label:row.name,detail:row.number,href:'/numbers?q='+encodeURIComponent(row.number)});
+      for(const table of ['renters','buyers'])for(const row of query('SELECT id,name,destination FROM '+table+' WHERE account=? AND instr(lower(name || destination),?)>0 ORDER BY name LIMIT 6',user.account,term))results.push({kind:table==='renters'?'Tenant / renter':'Buyer',label:row.name,detail:row.destination,href:'/'+table+'?q='+encodeURIComponent(row.name)});
+      for(const row of query('SELECT id,name,destination FROM reusable_targets WHERE account=? AND instr(lower(name || destination),?)>0 ORDER BY name LIMIT 6',user.account,term))results.push({kind:'Target',label:row.name,detail:row.destination,href:'/targets?q='+encodeURIComponent(row.name)});
+      for(const row of query(`SELECT c.id,c.created,x.caller,s.name FROM calls c JOIN sites s ON s.id=c.site LEFT JOIN call_context x ON x.call=c.id WHERE s.account=? AND instr(lower(c.id || COALESCE(x.caller,'') || s.name),?)>0 ORDER BY c.created DESC LIMIT 6`,user.account,term))results.push({kind:'Call',label:row.caller||row.name,detail:row.created,href:'/call?id='+encodeURIComponent(row.id)});
+      return json(results);
+    }
+    if(req.method==='GET'&&pathname==='/api/tracking-pixels')return json(pixels.read(user.account));
+    if(req.method==='POST'&&pathname==='/api/tracking-pixels'){
+      const result=pixels.save(user,await body(req));ops.audit(user,pathname);return json(result);
+    }
+    if(req.method==='POST'&&pathname==='/api/tracking-pixels/retry'){
+      if(user.role!=='owner')fail('Workspace owner access required.',403);
+      const data=await body(req);
+      if(!['incoming','connected','converted'].includes(data.event))fail('Invalid pixel event.');
+      const pending=pixels.read(user.account).errors.some(row=>row.call===data.call&&row.event===data.event);
+      if(!pending)fail('Unknown pixel template failure.',404);
+      pixels.emit(user.account,data.call,data.event);ops.audit(user,pathname);return json({retried:true});
+    }
+    if(req.method==='GET'&&pathname==='/api/routing-workbench/values')return json(workbench.values(user.account,new URL(req.url,'http://localhost').searchParams.get('id')));
+    if(req.method==='POST'&&pathname.startsWith('/api/routing-workbench/')){
+      const result=workbench.write(user,pathname.slice('/api/routing-workbench/'.length),await body(req,pathname.endsWith('/list-save')?2500000:16384));
+      ops.audit(user,pathname);return json(result);
+    }
     if (req.method === 'POST' && pathname.startsWith('/api/workspace-tools/')) {
       res.once('finish',()=>{ if(res.statusCode<300) {
         try { ops.audit(user,pathname); } catch(error) { console.error('Audit record failed:',error.message); }
@@ -791,6 +877,7 @@ const server = createServer(async (req, res) => {
       const site = required(data.site, 'site');
       if (!pathname.endsWith('/preview')) return json(routingPlans.save(user.account,site,data.routes));
       const preview=routingPlans.preview(user.account,site,data.failed??[],data.digit,data.scenario,data.caller);
+      preview.steps=workbench.apply(user.account,preview.steps,data);
       return json(['blocked-caller','invalid-digit'].includes(preview.menuStatus) ? preview :
         {...preview,...policies.apply(user.account,site,preview.steps,data)});
     }

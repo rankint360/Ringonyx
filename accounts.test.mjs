@@ -88,6 +88,16 @@ test('workspace sessions isolate reads, writes, assignments, and call completion
   const post = async (cookie, path, body, status = 201) => (await api(path, { cookie, body, status })).data;
   const number = '+16025550100';
   const site = await post(owner, 'sites', { name: 'Plumbing', number });
+  const valueList=await post(owner,'routing-workbench/list-save',{name:'Private ZIP list',values:'75001'},200);
+  assert.deepEqual((await api('routing-workbench',{cookie:other})).data.lists,[]);
+  await api('routing-workbench/values?id='+valueList.id,{cookie:other,status:404});
+  await post(other,'routing-workbench/list-save',{id:valueList.id,name:'Hijack',values:'90001'},404);
+  await post(viewer,'routing-workbench/list-save',{name:'Forbidden',values:'90001'},403);
+  const reusable=await post(owner,'routing-workbench/target-save',{name:'Private target',destination:'+12145550999',config:{allDay:true}},200);
+  await post(other,'routing-workbench/evaluate',{target:reusable.id},404);
+  assert.deepEqual((await api('search?q=Plumbing',{cookie:other})).data,[]);
+  assert.equal((await api('search?q=Plumbing',{cookie:owner})).data[0].label,'Plumbing');
+  assert.equal((await api('routing-workbench',{cookie:viewer})).data.targets.length,1);
   const renter = await post(owner, 'renters', { name: 'Renter', destination: '+16025550101' });
   const foreignRenter = await post(other, 'renters', { name: 'Other', destination: '+16025550102' });
   const assignment = { site: site.id, renter: renter.id, rate: 4500, minimum: 90 };

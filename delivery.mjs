@@ -1,9 +1,13 @@
 import { randomBytes, randomUUID, createCipheriv, createDecipheriv, createHmac } from 'node:crypto';
 import { nativeProviders, nativeRequest, nativeResult, readProviderJSON } from './native-providers.mjs';
 const providers = ['google-ads','meta','hubspot','salesforce','slack','transcription','caller-lookup','caller-profiles',
-  'booking','email','payments','payouts','carrier','lead-delivery','webhook','ai','bidding'];
+  'booking','email','payments','payouts','carrier','lead-delivery','webhook','ai','bidding','pixels'];
 export function delivery(db, { query, run, transaction, required, fail, now }, options = {}) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS saved_credentials (
+      id TEXT PRIMARY KEY,account TEXT NOT NULL REFERENCES accounts(id),name TEXT NOT NULL,
+      kind TEXT NOT NULL,field TEXT NOT NULL,hosts TEXT NOT NULL,secret TEXT NOT NULL,updated TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS integration_modes (
       account TEXT NOT NULL REFERENCES accounts(id), provider TEXT NOT NULL, mode TEXT NOT NULL,
       PRIMARY KEY(account,provider)
@@ -61,10 +65,21 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
     run("INSERT INTO delivery_jobs VALUES (?,?,?,?,?,'queued',0,?,NULL,NULL,?)",id,account,provider,reference,body,now(),now());
     return { id,state:'queued' };
   }
+  function authorize(account,id,target){
+    const row=query('SELECT * FROM saved_credentials WHERE id=? AND account=?',id,account)[0];
+    if(!row)throw Error('Saved login is unavailable.');
+    const url=new URL(target);
+    if(url.protocol!=='https:'||!JSON.parse(row.hosts).includes(url.hostname))throw Error('Saved login is not authorized for this host.');
+    const value=JSON.parse(decrypt(row.secret));
+    if(row.kind==='query'){url.searchParams.set(row.field,value.secret);return {url:url.href,headers:{}};}
+    return {url:url.href,headers:row.kind==='basic'?{Authorization:'Basic '+Buffer.from(value.username+':'+value.secret).toString('base64')}:
+      row.kind==='bearer'?{Authorization:'Bearer '+value.secret}:{[row.field]:value.secret}};
+  }
   return {
     providers, enqueue, nativeProviders,
     read(account) {
       return { providers, nativeProviders,
+        credentials:query('SELECT id,name,kind,field,hosts,updated FROM saved_credentials WHERE account=? ORDER BY name',account).map(row=>({...row,hosts:JSON.parse(row.hosts)})),
         connections: query(`SELECT c.provider,c.endpoint,c.enabled,c.secret IS NOT NULL AS hasSecret,c.updated,COALESCE(m.mode,'gateway') AS mode
           FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider WHERE c.account=?`,account),
         jobs: query('SELECT id,provider,reference,state,attempts,available,error,created FROM delivery_jobs WHERE account=? ORDER BY created DESC LIMIT 100',account),
@@ -74,6 +89,25 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
     write(user, action, data) {
       if (user.role !== 'owner') fail('Workspace owner access required.',403);
       const account = user.account;
+      if(action==='credential'){
+        const id=data.id||randomUUID(),name=required(data.name,'login name'),kind=data.kind;
+        if(!['header','bearer','basic','query'].includes(kind))fail('Choose a login type.');
+        const [prior]=query('SELECT * FROM saved_credentials WHERE id=? AND account=?',id,account);
+        if(data.id&&!prior)fail('Unknown saved login.',404);
+        const hosts=typeof data.hosts==='string'?[...new Set(data.hosts.split(',').map(v=>v.trim().toLowerCase()).filter(Boolean))]:[];
+        if(!hosts.length||hosts.length>20||hosts.some(host=>!/^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(host)))fail('Enter exact allowed hostnames, separated by commas.');
+        const field=['header','query'].includes(kind)?required(data.field,'header or query field'):'';
+        if(field&&(!/^[A-Za-z][A-Za-z0-9_-]{0,99}$/.test(field)||['host','cookie','content-type','content-length','connection','authorization','proxy-authorization'].includes(field.toLowerCase())))fail('Use a custom API key field name.');
+        let secret=prior?.secret;
+        if(data.secret){
+          if(typeof data.secret!=='string'||data.secret.length>4000||/[\r\n]/.test(data.secret))fail('Invalid saved secret.');
+          const username=kind==='basic'?required(data.username,'username'):'';
+          if(username.includes(':')||/[\r\n]/.test(username))fail('Invalid username.');
+          secret=encrypt(JSON.stringify({secret:data.secret,username}));
+        }else if(!prior||kind!==prior.kind||field!==prior.field)fail('Enter a secret when creating a login or changing its authentication type.');
+        run('INSERT INTO saved_credentials VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,field=excluded.field,hosts=excluded.hosts,secret=excluded.secret,updated=excluded.updated',id,account,name,kind,field,JSON.stringify(hosts),secret,now());
+        return {id,saved:true};
+      }
       if (action === 'connection') {
         if (!providers.includes(data.provider) || typeof data.enabled !== 'boolean') fail('Choose a provider and enabled state.');
         const url = endpoint(required(data.endpoint,'endpoint'));
@@ -154,7 +188,7 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
             .update(timestamp+'.'+job.payload).digest('hex');
           const payload=JSON.parse(job.payload);
           const credentials=mode==='native' ? JSON.parse(connection.secret ? decrypt(connection.secret) : '{}') : null;
-          const request=mode==='native' ? nativeRequest(job.provider,url.href,credentials,payload,{recording:id=>options.recording?.(job.account,id)}) : {url:url.href,method:'POST',headers,body:job.payload};
+          const request=mode==='native' ? nativeRequest(job.provider,url.href,credentials,payload,{recording:id=>options.recording?.(job.account,id),authorize:(id,url)=>authorize(job.account,id,url)}) : {url:url.href,method:'POST',headers,body:job.payload};
           if (!allowed.includes(new URL(request.url).hostname)) throw Error('Native API host is not in the server delivery allowlist.');
           const response = await (options.fetch || fetch)(request.url,{
             method:request.method,headers:{...request.headers,'Idempotency-Key':job.id},body:request.body,redirect:'error',signal:AbortSignal.timeout(job.provider==='bidding' ? Math.max(1,Math.min(10000,Date.parse(payload.deadline)-Date.parse(now()))) : 60000)

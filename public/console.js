@@ -4,6 +4,7 @@ const links = [
   ['Messages', '/messages', '□'], ['Leads', '/leads', '▤'], ['Reports', '/reports', '▦'],
   ['Numbers', '/numbers', '#'], ['Websites', '/websites', '◎'], ['Tenants / Renters', '/renters', '♙'],
   ['Buyers', '/buyers', '▥'], ['Call handling', '/handling', '⑂'],
+  ['Wallet','/wallet','$'],
   ['Invoices', '/invoices', '▧'], ['Settings', '/settings', '☷'], ['Workspace tools','/workspace-tools','⚙']
 ];
 const encode = value => String(value ?? '').replace(/[&<>"']/g, ch =>
@@ -19,24 +20,36 @@ export function mountConsole(session) {
     '<div class="workspace-switch"><strong>' + encode(session.workspace) + '</strong><small>My business</small></div>' +
     '<nav>' + links.map(([label, path, icon], index) =>
       (index === 6 ? '<small class="nav-group">Set up</small>' : '') +
-      '<a class="' + (location.pathname === path.split('#')[0] && !path.includes('#') ? 'selected' : '') +
+      '<a class="' + (location.pathname === path.split('#')[0] || (path==='/handling'&&['/targets','/targets/new','/targets/groups','/value-lists'].includes(location.pathname)) || (path==='/reports'&&(location.pathname.startsWith('/reports/')||location.pathname==='/insights')) || (path==='/settings'&&location.pathname.startsWith('/settings/')) ? 'selected' : '') +
       '" href="' + path + '"><span>' + icon + '</span>' + label + '</a>').join('') + '</nav>' +
     '<a class="getting-started" href="/overview">Getting started →</a><div class="console-user">' +
     encode(session.email) + '<small>' + encode(session.role) + '</small></div>';
   document.body.prepend(sidebar);
   const top = document.createElement('div');
   top.className = 'console-top';
-  top.innerHTML = '<strong>' + (links.find(row => row[1] === location.pathname)?.[0] || 'Workspace') +
-    '</strong><input aria-label="Find a page" placeholder="Search pages…" list="console-pages">' +
-    '<datalist id="console-pages">' + links.map(row => '<option value="' + row[0] + '">').join('') +
-    '</datalist><a class="console-button" href="/numbers">＋ Get a number</a>';
-  top.querySelector('input').addEventListener('change', event => {
-    const match = links.find(row => row[0].toLowerCase() === event.target.value.toLowerCase());
-    if (match) location.assign(match[1]);
-  });
+  top.innerHTML = '<strong>' + (links.find(row => row[1] === location.pathname)?.[0] || ({'/targets':'Targets','/targets/new':'Target setup','/targets/groups':'Target groups','/value-lists':'Value lists','/settings/tracking-pixels':'Tracking pixels','/settings/logins':'Saved logins','/live':'Live calls','/calls/import':'Import history','/reports/dial-insights':'Dial insights','/reports/number-pools':'Number pools','/insights':'AI insights'}[location.pathname]) || 'Workspace') +
+    '</strong><button type="button" class="console-search-trigger">Search numbers, renters, buyers, callers… <kbd>Ctrl K</kbd></button><a class="console-button" href="/workspace-tools?tab=numbers">Get a number</a>';
+  document.querySelector('#workspace-search')?.remove();
+  const dialog=document.createElement('dialog');dialog.id='workspace-search';
+  dialog.innerHTML='<div class="console-toolbar"><h2>Search workspace</h2><button type="button" id="close-workspace-search">Close</button></div><label>Search<input type="search" id="workspace-search-input" autocomplete="off" placeholder="Name, number, caller or page"></label><div id="workspace-search-results" aria-live="polite"></div>';
+  document.body.append(dialog);
+  const search=dialog.querySelector('input'),results=dialog.querySelector('#workspace-search-results');let timer,sequence=0;
+  const pages=[...links,['Targets','/targets'],['Target groups','/targets/groups'],['Value lists','/value-lists'],['Tracking pixels','/settings/tracking-pixels'],['Saved logins','/settings/logins']];
+  const draw=items=>{results.innerHTML=items.length?items.map(item=>'<a class="workspace-search-result" href="'+encode(item.href)+'"><strong>'+encode(item.label)+'</strong><small>'+encode(item.kind)+' · '+encode(item.detail||'')+'</small></a>').join(''):'<p>No matches.</p>';};
+  const open=()=>{clearTimeout(timer);sequence++;search.value='';if(!dialog.open)dialog.showModal();search.focus();draw(pages.map(([label,href])=>({label,href,kind:'Page'})));};
+  top.querySelector('.console-search-trigger').onclick=open;
+  dialog.querySelector('#close-workspace-search').onclick=()=>dialog.close();
+  search.oninput=()=>{
+    clearTimeout(timer);const current=++sequence,q=search.value.trim(),local=pages.filter(([label])=>label.toLowerCase().includes(q.toLowerCase())).map(([label,href])=>({label,href,kind:'Page'}));
+    draw(local);if(q.length<2)return;
+    timer=setTimeout(async()=>{try{const response=await fetch('/api/search?q='+encodeURIComponent(q));if(!response.ok)throw Error('Search unavailable');const data=await response.json();if(current===sequence)draw([...local,...data]);}catch{if(current===sequence)results.innerHTML+='<p>Workspace search is unavailable. Page links remain available.</p>';}},250);
+  };
+  document.onkeydown=event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){event.preventDefault();open();}};
   document.body.prepend(top);
 }
 export function unmountConsole() {
+  document.onkeydown=null;
+  document.querySelector('#workspace-search')?.remove();
   document.querySelector('.console-sidebar')?.remove();
   document.querySelector('.console-top')?.remove();
   document.body.classList.remove('workspace-console');
@@ -125,7 +138,7 @@ export async function renderConsole({ request, escape: e, money, history, sessio
     return calls.filter(call => inDateRange(call.created, days, timezone));
   }
   if (path === '/overview' || path === '/reports') {
-    dashboard.innerHTML = title(path === '/overview' ? 'Overview' : 'Reports', 'Calls, outcomes and qualified revenue') +
+    dashboard.innerHTML = (path==='/reports'?'<nav class="settings-tabs"><a href="/reports">Reporting</a><a href="/reports/dial-insights">Dial insights</a><a href="/reports/number-pools">Number pools</a><a href="/insights">AI insights</a></nav>':'')+title(path === '/overview' ? 'Overview' : 'Reports', 'Calls, outcomes and qualified revenue') +
       tools + '<div id="overview-data"></div>';
     const draw = () => {
       filtered = dateFilter();
@@ -184,7 +197,7 @@ export async function renderConsole({ request, escape: e, money, history, sessio
     document.querySelector('#export').onclick = () => download(filtered);
     draw();
   } else if (path === '/calls') {
-    dashboard.innerHTML = title('Call log', 'Inspect incoming calls and qualified charges') + tools +
+      dashboard.innerHTML = '<nav class="settings-tabs"><a href="/calls">Call log</a><a href="/live">Live now</a><a href="/dialer">Dialer</a><a href="/calls/import">Import history</a></nav>'+title('Call log', 'Inspect incoming calls and qualified charges') + tools +
       panel('<div class="console-toolbar"><input id="call-search" placeholder="Search site, source or destination" aria-label="Search calls">' +
         '<select id="outcome" aria-label="Call status"><option value="">Any status</option>' +
         ['answered', 'missed', 'pending', 'unrouted'].map(x => '<option>' + x + '</option>').join('') +
@@ -227,6 +240,7 @@ export async function renderConsole({ request, escape: e, money, history, sessio
     };
     document.querySelector('#number-search').oninput = draw;
     document.querySelector('#number-filter').onchange = draw;
+    document.querySelector('#number-search').value=new URLSearchParams(location.search).get('q')||'';
     draw();
   } else {
     const data = await request('communications');

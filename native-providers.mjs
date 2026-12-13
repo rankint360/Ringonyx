@@ -10,7 +10,7 @@ export async function readProviderJSON(response) {
   try {return JSON.parse(Buffer.concat(chunks).toString('utf8'));}
   catch {throw Error('Provider returned invalid JSON.');}
 }
-export const nativeProviders = ['email','slack','carrier','caller-lookup','hubspot','lead-delivery','ai','transcription','bidding'];
+export const nativeProviders = ['email','slack','carrier','caller-lookup','hubspot','lead-delivery','ai','transcription','bidding','pixels'];
 export function nativeRequest(provider, endpoint, credentials, payload, context={}) {
   const need = name => {
     if (typeof credentials[name] !== 'string' || !credentials[name]) throw Error('Missing native credential field '+name+'.');
@@ -22,6 +22,12 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
     return url;
   };
   const json = body => ({headers:{'Content-Type':'application/json'},body:JSON.stringify(body),method:'POST'});
+  if(provider==='pixels'){
+    if(payload.type!=='tracking.pixel'||!['GET','POST'].includes(payload.method))throw Error('Invalid tracking pixel job.');
+    const url=new URL(payload.url);
+    if(url.protocol!=='https:'||url.username||url.password||url.hash||url.port)throw Error('Invalid pixel destination.');
+    return {url:url.href,method:payload.method,headers:payload.method==='POST'?{'Content-Type':'application/json'}:{},body:payload.method==='POST'?payload.body:undefined,response:'empty'};
+  }
   if (provider==='carrier' && credentials.service==='telnyx') {
     at('https://api.telnyx.com');
     if (payload.type!=='carrier.search') throw Error('Telnyx currently supports inventory search only. Purchase and call execution are not connected.');
@@ -46,7 +52,9 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
     const body={auction:payload.auction,region:payload.region,floor_cents:payload.floor,deadline:payload.deadline};
     const request=buyer.format==='form'?{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body).toString()}:json(body);
     if (buyer.bearerToken) request.headers.Authorization='Bearer '+buyer.bearerToken;
-    return {url:url.href,...request,response:'json',result:'bid',bidField:buyer.bidField || 'bid_cents'};
+    const auth=buyer.login?context.authorize?.(buyer.login,url.href):null;
+    if(buyer.login&&!auth)throw Error('Saved login is unavailable.');
+    return {url:auth?.url||url.href,...request,headers:{...request.headers,...auth?.headers},response:'json',result:'bid',bidField:buyer.bidField || 'bid_cents'};
   }
   if (provider==='ai' || provider==='transcription') {
     at('https://api.openai.com');
@@ -114,7 +122,9 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
     if (!payload.lead) throw Error('Lead delivery requires a lead payload.');
     const request = format === 'json' ? json(payload) : {method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(Object.entries(payload.lead).filter(([,value])=>value!=null).map(([key,value])=>[key,String(value)])).toString()};
     if (credentials.bearerToken) request.headers.Authorization = 'Bearer '+credentials.bearerToken;
-    return {url:endpoint,...request,response:'empty'};
+    const auth=credentials.login?context.authorize?.(credentials.login,endpoint):null;
+    if(credentials.login&&!auth)throw Error('Saved login is unavailable.');
+    return {url:auth?.url||endpoint,...request,headers:{...request.headers,...auth?.headers},response:'empty'};
   }
   if (provider === 'carrier' || provider === 'caller-lookup') {
     const account = need('accountSid');

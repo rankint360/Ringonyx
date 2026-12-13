@@ -71,10 +71,14 @@ export async function renderManagement({ request, escape: e, money, session, for
           '</p><a href="/workspace-tools?tab=commerce">Open plan controls</a>')).join('') + '</div>' +
         section('Customer payments','<p>Manage issued invoices and manually recorded payments and credits.</p><a href="/invoices">Open invoices →</a>');
     } else if (tab === 'integrations') {
+      const connectionState=(await request('workspace-tools')).delivery.connections;
       root.innerHTML += '<h2>Apps</h2><p>Provider connections need configuration. Local exports and developer access are available under Operations.</p>' +
+        '<nav class="settings-tabs"><a href="/workspace-tools?tab=delivery">Apps</a><a href="/settings/tracking-pixels">Tracking pixels</a><a href="/settings/logins">Saved logins</a><a href="/operations">API &amp; webhooks</a></nav>'+
         '<p><a href="/workspace-tools?tab=delivery">Configure encrypted credentials, endpoints and delivery jobs</a></p>' +
-        ['Google Ads','Meta','HubSpot','Salesforce','Transcription','Caller lookup','Caller profiles','Slack'].map(name =>
-          '<details class="integration-row"><summary>' + name + ' <span>Not connected</span></summary><p>Provider authorization and event delivery are pending.</p></details>').join('') +
+        [['Google Ads','google-ads'],['Meta','meta'],['HubSpot','hubspot'],['Salesforce','salesforce'],['Transcription','transcription'],['Caller lookup','caller-lookup'],['Caller profiles','caller-profiles'],['Slack','slack'],['Email','email'],['Carrier','carrier']].map(([name,provider]) => {
+          const connection=connectionState.find(row=>row.provider===provider),state=connection?(connection.enabled?'Enabled':'Paused'):'Not configured';
+          return '<details class="integration-row"><summary>' + name + ' <span>'+state+'</span></summary><p>'+ (connection?'Saved connection · '+e(connection.mode)+' · '+e(connection.endpoint):'No saved provider connection.')+'</p><a href="/workspace-tools?tab=delivery">Manage connection and delivery history</a></details>';
+        }).join('') +
         section('API, webhooks and migration','<a href="/operations">Manage developer keys, signed event previews, CSV imports and exports →</a>');
     }
     return true;
@@ -111,13 +115,13 @@ export async function renderManagement({ request, escape: e, money, session, for
     };
     document.querySelector('#customer-search').oninput = draw;
     document.querySelector('#customer-status').onchange = draw;
-    draw();
+    document.querySelector('#customer-search').value=new URLSearchParams(location.search).get('q')||'';draw();
   } else if (path === '/handling') {
     const routes = await request('routing');
     const menus = await request('routing/menu');
     const tab = new URLSearchParams(location.search).get('tab') || 'rules';
     root.innerHTML = tabs([['Routing rules','/handling'],['Targets','/handling?tab=targets'],['Call flows','/handling?tab=flows'],
-      ['Live bidding','/network'],['Blocked callers and value lists','/handling?tab=lists']]) + '<h1>Call handling</h1>';
+      ['Reusable targets','/targets'],['Target groups','/targets/groups'],['Live bidding','/workspace-tools?tab=auctions'],['Blocked callers','/handling?tab=lists'],['Value lists','/value-lists']]) + '<h1>Call handling</h1>';
     if (tab === 'lists') root.innerHTML += section('Caller lists',rows(['List','Number','Action'],data.callerLists.map(row =>
       [e(row.list),e(row.value),row.blocked ? 'Blocked in simulator' : 'Listed']))) +
       (owner ? form('Manage caller list','management/caller-list',field('list','List name') +

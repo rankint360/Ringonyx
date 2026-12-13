@@ -1,6 +1,10 @@
 import { mountConsole, unmountConsole, renderConsole } from './console.js';
 import { renderManagement } from './manage.js';
 import { renderTools } from './tools.js';
+import { renderWorkbench } from './workbench.js';
+import { renderIntegrationWorkbench } from './integration-workbench.js';
+import {renderDiagnostics} from './diagnostics.js';
+import {renderCallImport} from './call-import.js';
 const app = document.querySelector('#app');
 const status = document.querySelector('#status');
 const portal = new URLSearchParams(location.search).get('token');
@@ -31,6 +35,7 @@ function history(calls, operator) {
       <p>${call.qualification_minimum == null ? 'No renter billing rule was assigned.' :
         'Agreed rate ' + money(call.agreed_rate) + ' · Minimum ' + call.qualification_minimum + ' seconds'}</p>
       <p>${call.invoice ? 'Invoice ' + escape(call.invoice) : 'No invoice line yet'} · Charge ${money(call.cents)}</p>
+      ${call.imported_from ? '<p>Imported from '+escape(call.imported_from)+' · External ID '+escape(call.imported_reference)+' · Historical revenue '+money(call.historical_revenue)+' (separate from Ringonyx billing)</p>' : ''}
       ${operator && call.routing_steps ? '<ul>' + JSON.parse(call.routing_steps).map(step =>
         '<li>' + escape(step.label) + ' · ' + escape(step.reason || (step.attempted ? 'Failed' : 'Available')) + '</li>'
       ).join('') + '</ul>' : ''}
@@ -250,6 +255,10 @@ async function render() {
     <form id="sign-out"><button>Sign out</button></form></div>
     <p><a href="/app">Rentals and billing</a> · <a href="/activity">Activity</a> · <a href="/communications">Communications</a> · <a href="/network">Buyer and publisher network</a> · <a href="/leads">Web leads</a> · <a href="/analytics">Analytics</a> · <a href="/operations">Operations</a></p><div id="dashboard"></div>`;
   if (await renderConsole({ request, escape, money, history, session })) return;
+  if (await renderWorkbench({request,escape,session,form,field,select}))return;
+  if(await renderIntegrationWorkbench({request,escape,session,form,field}))return;
+  if(await renderDiagnostics({request,escape,session}))return;
+  if(await renderCallImport({request,escape,session,form,select}))return;
   if (await renderManagement({ request, escape, money, session, form, field, select, invoiceList, networkInvoices, networkTable })) return;
   if (await renderTools({ request, escape, money, session, form, field, select })) return;
   if (location.pathname === '/admin') {

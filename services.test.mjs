@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { delivery } from './delivery.mjs';
 import { commerce } from './commerce.mjs';
+import {trackingPixels} from './pixels.mjs';
 function setup() {
   const db=new DatabaseSync(':memory:');
   db.exec("PRAGMA foreign_keys=ON; CREATE TABLE accounts(id TEXT PRIMARY KEY); INSERT INTO accounts VALUES ('a'),('b')");
@@ -16,6 +17,63 @@ function setup() {
   const now=()=>date.toISOString();
   return {db,helpers:{query,run,fail,required,whole,transaction,now},advance:()=>{date=new Date(date.valueOf()+7200000);}};
 }
+
+test('saved partner logins are encrypted, account scoped and constrained to destination hosts',async()=>{
+  const {db,helpers}=setup();
+  try{
+    const sent=[];
+    const queue=delivery(db,helpers,{key:'b'.repeat(64),enabled:'true',hosts:'buyer.example.test',fetch:async(url,options)=>{sent.push({url,headers:options.headers});return {ok:true,status:200};}});
+    const owner={account:'a',role:'owner'};
+    const login=queue.write(owner,'credential',{name:'Buyer login',kind:'bearer',hosts:'buyer.example.test',secret:'private-token'});
+    assert.equal(JSON.stringify(queue.read('a')).includes('private-token'),false);
+    assert.equal(helpers.query('SELECT secret FROM saved_credentials')[0].secret.includes('private-token'),false);
+    assert.equal(queue.read('b').credentials.length,0);
+    assert.throws(()=>queue.write({account:'b',role:'owner'},'credential',{id:login.id,name:'Hijack',kind:'bearer',hosts:'buyer.example.test',secret:'x'}));
+    assert.throws(()=>queue.write({account:'a',role:'operator'},'credential',{name:'No access'}));
+    queue.write(owner,'connection',{provider:'lead-delivery',mode:'native',endpoint:'https://buyer.example.test/lead',enabled:true,secret:JSON.stringify({login:login.id})});
+    queue.enqueue('a','lead-delivery','lead-1',{lead:{email:'lead@example.test'}});
+    assert.equal((await queue.dispatch()).sent,1);
+    assert.equal(sent[0].headers.Authorization,'Bearer private-token');
+    queue.write(owner,'credential',{id:login.id,name:'Buyer login',kind:'bearer',hosts:'other.example.test'});
+    queue.enqueue('a','lead-delivery','lead-2',{lead:{email:'another@example.test'}});
+    assert.equal((await queue.dispatch()).sent,0);
+    assert.equal(sent.length,1);
+    assert.match(queue.read('a').jobs.find(j=>j.reference==='lead-2').error,/not authorized/);
+  }finally{db.close();}
+});
+
+test('pixel templates encode values, scope attachments, redact caller data and queue each event once',async()=>{
+  const {db,helpers}=setup();
+  try{
+    db.exec(`CREATE TABLE sites(id TEXT PRIMARY KEY,account TEXT,name TEXT,number TEXT);
+      CREATE TABLE calls(id TEXT PRIMARY KEY,site TEXT,duration INTEGER,outcome TEXT);
+      CREATE TABLE charges(call TEXT PRIMARY KEY,cents INTEGER);
+      CREATE TABLE call_marketing_context(call TEXT PRIMARY KEY,context TEXT);
+      INSERT INTO sites VALUES ('s','a','Plumbing & heating','+12145550100'),('foreign','b','Foreign','+12145550101');
+      INSERT INTO calls VALUES ('c','s',90,'answered'); INSERT INTO charges VALUES ('c',5000);
+      INSERT INTO call_marketing_context VALUES ('c','{"gclid":"click&x=evil"}');`);
+    const sent=[];
+    const queue=delivery(db,helpers,{enabled:'true',hosts:'tracker.example.test',fetch:async(url,options)=>{sent.push({url,body:options.body});return {ok:true,status:200};}});
+    const pixels=trackingPixels(db,{...helpers,deliveries:queue}),owner={account:'a',role:'owner'};
+    const pixel=pixels.save(owner,{name:'Conversions',event:'converted',method:'POST',url:'https://tracker.example.test/event?campaign={campaign}',body:'{"click":"{tag:gclid}","revenue":"{revenue}"}',enabled:true,sites:['s']});
+    assert.throws(()=>pixels.save(owner,{id:pixel.id,name:'Bad',event:'converted',method:'GET',url:'https://{campaign}.example.test/event',enabled:true,sites:['s']}));
+    assert.throws(()=>pixels.save(owner,{name:'Leak',event:'incoming',method:'GET',url:'https://tracker.example.test/?caller={caller}',enabled:true,sites:['s']}));
+    assert.throws(()=>pixels.save(owner,{name:'Foreign',event:'incoming',method:'GET',url:'https://tracker.example.test/',enabled:true,sites:['foreign']}));
+    assert.equal(pixels.read('b').pixels.length,0);
+    pixels.emit('b','c','converted');assert.equal(queue.read('a').jobs.length,0);
+    pixels.emit('a','c','converted');pixels.emit('a','c','converted');assert.equal(queue.read('a').jobs.length,1);
+    queue.write(owner,'connection',{provider:'pixels',mode:'native',endpoint:'https://tracker.example.test',enabled:true});
+    assert.equal((await queue.dispatch()).sent,1);
+    assert.equal(new URL(sent[0].url).searchParams.get('campaign'),'Plumbing & heating');
+    assert.deepEqual(JSON.parse(sent[0].body),{click:'click&x=evil',revenue:'50.00'});
+    assert.equal(sent[0].body.includes('+12145550100'),false);
+    helpers.run('UPDATE call_marketing_context SET context=? WHERE call=?',JSON.stringify({gclid:'x'.repeat(500)}),'c');
+    pixels.save(owner,{name:'Oversized expansion',event:'incoming',method:'POST',url:'https://tracker.example.test/',body:JSON.stringify({click:'{tag:gclid}'.repeat(300)}),enabled:true,sites:['s']});
+    assert.doesNotThrow(()=>pixels.emit('a','c','incoming'));
+    assert.equal(pixels.read('a').errors.length,1);
+    assert.equal(helpers.query('SELECT cents FROM charges WHERE call=?','c')[0].cents,5000);
+  }finally{db.close();}
+});
 test('delivery vault redacts secrets and durable retries keep the same idempotency key',async()=>{
   const {db,helpers,advance}=setup();
   try {

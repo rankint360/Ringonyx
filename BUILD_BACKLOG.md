@@ -1,5 +1,7 @@
 # Ringonyx application backlog
 
+2026-12-13 follow-up supersedes portions of the original checkpoint below. Reusable targets/lists/groups, encrypted partner login references, event pixels, scoped workspace search, local live/dial/pool/AI views and staged historical CSV imports now have application code. CALLVANE_PARITY.md is the current detailed parity register and lists the open fields, interactions, execution adapters and gated inspection paths. Full feature and visual parity is not complete. Fifteen local tests and selected browser checks passed. Carrier, payment and full public-release verification remain open.
+
 Updated 2026-11-23. This is a source implementation checkpoint, not a claim of release readiness. Configuration and verification are deferred at the owner's request.
 
 ## Implemented in this build
