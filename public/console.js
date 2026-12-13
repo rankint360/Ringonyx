@@ -20,21 +20,21 @@ export function mountConsole(session) {
     '<div class="workspace-switch"><strong>' + encode(session.workspace) + '</strong><small>My business</small></div>' +
     '<nav>' + links.map(([label, path, icon], index) =>
       (index === 6 ? '<small class="nav-group">Set up</small>' : '') +
-      '<a class="' + (location.pathname === path.split('#')[0] || (path==='/handling'&&['/targets','/targets/new','/targets/groups','/value-lists'].includes(location.pathname)) || (path==='/reports'&&(location.pathname.startsWith('/reports/')||location.pathname==='/insights')) || (path==='/settings'&&location.pathname.startsWith('/settings/')) ? 'selected' : '') +
+      '<a class="' + (location.pathname === path.split('#')[0] || (path==='/handling'&&['/targets','/targets/new','/targets/groups','/value-lists','/flows','/flows/audio','/tcpa'].includes(location.pathname)) || (path==='/reports'&&(location.pathname.startsWith('/reports/')||location.pathname==='/insights')) || (path==='/settings'&&location.pathname.startsWith('/settings/')) ? 'selected' : '') +
       '" href="' + path + '"><span>' + icon + '</span>' + label + '</a>').join('') + '</nav>' +
     '<a class="getting-started" href="/overview">Getting started →</a><div class="console-user">' +
     encode(session.email) + '<small>' + encode(session.role) + '</small></div>';
   document.body.prepend(sidebar);
   const top = document.createElement('div');
   top.className = 'console-top';
-  top.innerHTML = '<strong>' + (links.find(row => row[1] === location.pathname)?.[0] || ({'/targets':'Targets','/targets/new':'Target setup','/targets/groups':'Target groups','/value-lists':'Value lists','/settings/tracking-pixels':'Tracking pixels','/settings/logins':'Saved logins','/live':'Live calls','/calls/import':'Import history','/reports/dial-insights':'Dial insights','/reports/number-pools':'Number pools','/insights':'AI insights'}[location.pathname]) || 'Workspace') +
+  top.innerHTML = '<strong>' + (links.find(row => row[1] === location.pathname)?.[0] || ({'/flows':'Call flows','/flows/audio':'Audio files','/tcpa':'TCPA Shield','/settings/email-alerts':'Email alerts','/targets':'Targets','/targets/new':'Target setup','/targets/groups':'Target groups','/value-lists':'Value lists','/settings/tracking-pixels':'Tracking pixels','/settings/logins':'Saved logins','/live':'Live calls','/calls/import':'Import history','/reports/dial-insights':'Dial insights','/reports/number-pools':'Number pools','/insights':'AI insights'}[location.pathname]) || 'Workspace') +
     '</strong><button type="button" class="console-search-trigger">Search numbers, renters, buyers, callers… <kbd>Ctrl K</kbd></button><a class="console-button" href="/workspace-tools?tab=numbers">Get a number</a>';
   document.querySelector('#workspace-search')?.remove();
   const dialog=document.createElement('dialog');dialog.id='workspace-search';
   dialog.innerHTML='<div class="console-toolbar"><h2>Search workspace</h2><button type="button" id="close-workspace-search">Close</button></div><label>Search<input type="search" id="workspace-search-input" autocomplete="off" placeholder="Name, number, caller or page"></label><div id="workspace-search-results" aria-live="polite"></div>';
   document.body.append(dialog);
   const search=dialog.querySelector('input'),results=dialog.querySelector('#workspace-search-results');let timer,sequence=0;
-  const pages=[...links,['Targets','/targets'],['Target groups','/targets/groups'],['Value lists','/value-lists'],['Tracking pixels','/settings/tracking-pixels'],['Saved logins','/settings/logins']];
+  const pages=[...links,['Call flows','/flows'],['Audio files','/flows/audio'],['TCPA Shield','/tcpa'],['Email alerts','/settings/email-alerts'],['Targets','/targets'],['Target groups','/targets/groups'],['Value lists','/value-lists'],['Tracking pixels','/settings/tracking-pixels'],['Saved logins','/settings/logins']];
   const draw=items=>{results.innerHTML=items.length?items.map(item=>'<a class="workspace-search-result" href="'+encode(item.href)+'"><strong>'+encode(item.label)+'</strong><small>'+encode(item.kind)+' · '+encode(item.detail||'')+'</small></a>').join(''):'<p>No matches.</p>';};
   const open=()=>{clearTimeout(timer);sequence++;search.value='';if(!dialog.open)dialog.showModal();search.focus();draw(pages.map(([label,href])=>({label,href,kind:'Page'})));};
   top.querySelector('.console-search-trigger').onclick=open;

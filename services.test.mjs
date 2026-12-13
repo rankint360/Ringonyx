@@ -152,6 +152,13 @@ test('recording retention tombstones metadata and removes expired audio',async()
     life.write({account:'a',role:'owner'},'retention',{days:30});
     const audio=life.upload('a','c','audio/wav',Buffer.from('RIFF'));
     assert.equal(life.recording('a',audio.id).bytes.length,4);
+    life.write({account:'a',role:'owner'},'retention',{days:0});
+    current='2029-01-01T00:00:00Z';
+    assert.equal(life.run('a').recordingsDeleted,0);
+    life.write({account:'a',role:'owner'},'retention',{days:730});
+    current='2027-01-01T00:00:00Z';
+    assert.equal(life.run('a').recordingsDeleted,0);
+    life.write({account:'a',role:'owner'},'retention',{days:30});
     current='2026-02-10T00:00:00Z';
     assert.equal(life.run('a').recordingsDeleted,1);
     assert.throws(()=>life.recording('a',audio.id));
@@ -160,4 +167,15 @@ test('recording retention tombstones metadata and removes expired audio',async()
     assert.ok(tombstone.deleted);
     assert.equal(life.run('a').recordingsDeleted,0);
   } finally {db.close();}
+});
+
+test('developer key rate limits share SQLite counters and reset by minute without widening scopes',async()=>{
+ const {operations}=await import('./operations.mjs');const {db,helpers,advance}=setup();
+ try{
+  const ops=operations(db,{...helpers,readSites:()=>[],campaigns:()=>[]}),owner={account:'a',role:'owner'},key=ops.write(owner,'key',{scope:'screen'}),req={headers:{authorization:'Bearer '+key.token}};
+  for(let i=0;i<600;i++)assert.equal(ops.authorize(req,'screen').account,'a');
+  assert.throws(()=>ops.authorize(req,'screen'),error=>error.status===429);
+  advance();assert.equal(ops.authorize(req,'screen').scope,'screen');assert.throws(()=>ops.authorize(req,'sites'));
+  ops.write(owner,'revoke',{id:key.id});assert.equal(helpers.query('SELECT * FROM developer_rate_windows').length,0);assert.throws(()=>ops.authorize(req,'screen'));
+ }finally{db.close();}
 });

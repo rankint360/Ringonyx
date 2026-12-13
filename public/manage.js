@@ -17,7 +17,7 @@ export async function renderManagement({ request, escape: e, money, session, for
   if (path === '/settings') {
     const tab = new URLSearchParams(location.search).get('tab') || 'general';
     root.innerHTML = '<h1>Settings</h1>' + tabs([['General','/settings'],['Team','/settings?tab=team'],
-      ['Billing','/settings?tab=billing'],['Integrations','/settings?tab=integrations'],['Your login','/settings?tab=login']]);
+      ['Billing','/settings?tab=billing'],['Integrations','/settings?tab=integrations'],['Your login','/settings?tab=login'],['Email alerts','/settings/email-alerts']]);
     if (tab === 'general') {
       root.innerHTML += '<h2>Business settings</h2>' + (owner ? form('General', 'management/business',
         field('name', 'Name', 'value="' + e(session.workspace) + '"') +
@@ -120,8 +120,8 @@ export async function renderManagement({ request, escape: e, money, session, for
     const routes = await request('routing');
     const menus = await request('routing/menu');
     const tab = new URLSearchParams(location.search).get('tab') || 'rules';
-    root.innerHTML = tabs([['Routing rules','/handling'],['Targets','/handling?tab=targets'],['Call flows','/handling?tab=flows'],
-      ['Reusable targets','/targets'],['Target groups','/targets/groups'],['Live bidding','/workspace-tools?tab=auctions'],['Blocked callers','/handling?tab=lists'],['Value lists','/value-lists']]) + '<h1>Call handling</h1>';
+    root.innerHTML = tabs([['Routing rules','/handling'],['Targets','/handling?tab=targets'],['Call flows','/flows'],
+      ['Reusable targets','/targets'],['Target groups','/targets/groups'],['Live bidding','/workspace-tools?tab=auctions'],['TCPA Shield','/tcpa'],['Blocked callers','/handling?tab=lists'],['Value lists','/value-lists']]) + '<h1>Call handling</h1>';
     if (tab === 'lists') root.innerHTML += section('Caller lists',rows(['List','Number','Action'],data.callerLists.map(row =>
       [e(row.list),e(row.value),row.blocked ? 'Blocked in simulator' : 'Listed']))) +
       (owner ? form('Manage caller list','management/caller-list',field('list','List name') +

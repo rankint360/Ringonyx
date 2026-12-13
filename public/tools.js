@@ -138,8 +138,8 @@ export async function renderTools({request,escape:e,money,session,form,field,sel
   } else if (tab==='recordings') {
     const state=data.lifecycle;
     root.innerHTML+= (owner?form('Recording retention','workspace-tools/lifecycle/retention',
-      options('days','Keep recordings for days',[30,90,180,365]),'Save retention'):'')+
-      '<p>Current retention '+state.retention+' days. Expired audio is removed by maintenance.</p>'+
+      options('days','Keep recordings for days (0 = no automatic expiry)',[30,90,180,365,730,0]),'Save retention'):'')+
+      '<p>Current retention: '+(state.retention===0?'No automatic expiry':state.retention+' days')+'. Expired audio is removed by maintenance. Longer retention uses more workspace disk storage.</p>'+
       (session.role!=='viewer'?panel('Upload a call recording',
         '<label>Call<select id="recording-call">'+calls.map(row=>'<option value="'+e(row.id)+'">'+e(row.id)+'</option>').join('')+
         '</select></label><label>Audio (up to 10 MB)<input id="recording-file" type="file" accept="audio/mpeg,audio/wav,audio/ogg,audio/webm,audio/mp4"></label><p id="upload-status" role="status"></p>'):'')+

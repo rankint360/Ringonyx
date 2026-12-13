@@ -6,7 +6,7 @@ export async function renderWorkbench({request,escape:e,session,form,field,selec
   const table=(headers,rows,empty)=>'<div class="console-table"><table><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!rows.length?'<div class="console-empty">'+empty+'</div>':'')+'</div>';
   const input=(name,label,value='',extra='')=>'<label>'+label+'<input name="'+name+'" value="'+e(value)+'" '+extra+'></label>';
   const choice=(name,label,values,value)=>'<label>'+label+'<select name="'+name+'">'+values.map(v=>'<option '+(v===value?'selected':'')+' value="'+e(v)+'">'+e(v)+'</option>').join('')+'</select></label>';
-  const nav='<nav class="settings-tabs">'+[['Routing rules','/handling'],['Targets','/targets'],['Target groups','/targets/groups'],['Call flows','/handling?tab=flows'],['Live bidding','/workspace-tools?tab=auctions'],['Blocked callers','/handling?tab=lists'],['Value lists','/value-lists']].map(([name,url])=>'<a href="'+url+'" class="'+(path===url?'active':'')+'">'+name+'</a>').join('')+'</nav>';
+  const nav='<nav class="settings-tabs">'+[['Routing rules','/handling'],['Targets','/targets'],['Target groups','/targets/groups'],['Call flows','/flows'],['Live bidding','/workspace-tools?tab=auctions'],['TCPA Shield','/tcpa'],['Blocked callers','/handling?tab=lists'],['Value lists','/value-lists']].map(([name,url])=>'<a href="'+url+'" class="'+(path===url?'active':'')+'">'+name+'</a>').join('')+'</nav>';
   root.innerHTML=nav;
   if(path==='/value-lists'){
     const id=new URLSearchParams(location.search).get('id'),item=data.lists.find(x=>x.id===id);

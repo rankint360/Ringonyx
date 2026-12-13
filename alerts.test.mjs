@@ -1,0 +1,28 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {emailAlerts} from './alerts.mjs';
+test('personal notifications scope recipients and queue daily/weekly digests once across local DST dates',()=>{
+ const db=new DatabaseSync(':memory:');
+ db.exec(`CREATE TABLE accounts(id TEXT PRIMARY KEY,name TEXT);CREATE TABLE users(id TEXT PRIMARY KEY,account TEXT,email TEXT);CREATE TABLE business_settings(account TEXT,timezone TEXT);CREATE TABLE renter_users(user TEXT);CREATE TABLE platform_disabled_users(user TEXT);CREATE TABLE sites(id TEXT,account TEXT);CREATE TABLE calls(id TEXT,site TEXT,created TEXT,outcome TEXT);CREATE TABLE charges(call TEXT,cents INTEGER);CREATE TABLE web_leads(site TEXT,created TEXT);
+ INSERT INTO accounts VALUES ('a','Alpha'),('b','Beta');INSERT INTO users VALUES ('one','a','one@example.test'),('two','a','two@example.test'),('other','b','other@example.test');INSERT INTO business_settings VALUES ('a','America/Los_Angeles');INSERT INTO sites VALUES ('s','a');INSERT INTO calls VALUES ('c','s','2026-11-01T08:00:00Z','answered'),('d','s','2026-11-02T07:30:00Z','missed');INSERT INTO charges VALUES ('c',500);INSERT INTO web_leads VALUES ('s','2026-11-01T09:00:00Z');`);
+ const jobs=[],query=(sql,...args)=>db.prepare(sql).all(...args),run=(sql,...args)=>db.prepare(sql).run(...args),fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
+ const alerts=emailAlerts(db,{query,run,transaction:fn=>fn(),fail,now:()=> '2026-11-02T16:00:00Z',deliveries:{enqueue:(account,provider,reference,payload)=>{jobs.push({account,provider,reference,payload});}}});
+ const one={id:'one',account:'a'},two={id:'two',account:'a'},other={id:'other',account:'b'};
+ const preferences={digest:'daily',calls:'missed',warnings:false,money:false,leads:true};
+ alerts.save(one,preferences);alerts.save(two,{...preferences,digest:'weekly',calls:'paid',leads:false});alerts.save(other,preferences);
+ assert.throws(()=>alerts.save({...one,id:'other'},preferences),/Unknown teammate/);assert.throws(()=>alerts.save(one,{...preferences,calls:'whatever'}),/supported/);
+ alerts.event('a',{id:'event',type:'call.completed',call:{id:'c',outcome:'answered',cents:500,duration:60}});assert.deepEqual(jobs.map(j=>j.payload.recipient),['two@example.test']);
+ assert.equal(alerts.schedule('2026-11-02T15:59:00Z').queued,0);
+ assert.equal(alerts.schedule('2026-11-02T16:00:00Z').queued,3);
+ assert.equal(alerts.schedule('2026-11-02T18:00:00Z').queued,0);
+ const daily=jobs.find(j=>j.payload.type==='workspace-digest'&&j.payload.recipient==='one@example.test');
+ assert.deepEqual(daily.payload.summary,{calls:2,answered:1,missed:1,billable:1,revenueCents:500,leads:1});
+ assert.equal(daily.payload.period.from,'2026-11-01');
+ assert.equal(jobs.find(j=>j.payload.type==='workspace-digest'&&j.payload.recipient==='two@example.test').payload.period.from,'2026-10-26');
+ assert.equal(jobs.find(j=>j.payload.type==='workspace-digest'&&j.payload.recipient==='other@example.test').payload.summary.calls,0);
+ run("INSERT INTO platform_disabled_users VALUES ('other')");
+ assert.equal(alerts.schedule('2026-11-03T16:00:00Z').queued,1);
+ alerts.save(one,{...preferences,digest:'off',calls:'off',leads:false});assert.equal(alerts.schedule('2026-11-04T16:00:00Z').queued,0);
+ db.close();
+});

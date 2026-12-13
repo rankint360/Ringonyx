@@ -8,6 +8,9 @@ import { routingPolicies } from './routing-policy.mjs';
 import { routingWorkbench } from './routing-workbench.mjs';
 import { trackingPixels } from './pixels.mjs';
 import {callImport} from './call-import.mjs';
+import {flows} from './flows.mjs';
+import {emailAlerts} from './alerts.mjs';
+import {screening} from './screening.mjs';
 import { recovery } from './recovery.mjs';
 import { registration } from './registration.mjs';
 import { numberWorkflows } from './number-workflows.mjs';
@@ -98,7 +101,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/dates.js', '/console.css',
+const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -188,6 +191,13 @@ async function body(req,maximum=16384) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) fail('Expected a JSON object');
   return data;
 }
+async function readBodyBytes(req,maximum){
+  const chunks=[];let size=0;
+  for await(const part of req.iterator({destroyOnReturn:false})){
+    size+=part.length;if(size>maximum){req.resume();fail('Upload is too large.',413);}chunks.push(part);
+  }
+  return Buffer.concat(chunks);
+}
 function addSite(account, data) {
   shop.check(account, 'sites');
   const number = phone(data.number);
@@ -244,10 +254,7 @@ function simulate(site, source, account, data) {
   if (query('SELECT site FROM number_management WHERE site=? AND quarantined=1',site.id).length) {
     fail('This tracking number is quarantined.',409);
   }
-  const preview = routingPlans.preview(account, site.id, data.failed ?? [], data.digit, data.scenario, data.caller);
-  preview.steps=workbench.apply(account,preview.steps,data);
-  const decision = preview.menuStatus === 'blocked-caller' || preview.menuStatus === 'invalid-digit'
-    ? preview : { ...preview, ...policies.apply(account, site.id, preview.steps, data) };
+  const decision=previewRouting(account,site.id,{...data,source});
   const destination = decision.next?.destination ?? null;
   const [assignment] = destination ? query(`SELECT a.id FROM assignments a JOIN renters r ON r.id=a.renter
     WHERE a.site=? AND a.ended IS NULL AND r.destination=?`, site.id, destination) : [];
@@ -255,10 +262,22 @@ function simulate(site, source, account, data) {
   run('INSERT INTO calls VALUES (?, ?, ?, ?, ?, NULL, ?)', id, site.id, assignment?.id ?? null,
     source, now(), destination ? 'pending' : 'unrouted');
   routingPlans.snapshot(id, decision);
+  flowPlans.snapshot(id,decision);
+  if(!destination)alertJobs.event(account,{id:'routing-warning:'+id,type:'workspace.warning',call:{id}});
   workbench.snapshot(account,id,destination);
   run('INSERT INTO call_context VALUES (?,?,?)',id,data.caller ? phone(data.caller):'',typeof data.zip==='string'?data.zip:'');
   const recording = comms.simulateRecording(id, site.id, destination, data.recordingConsent);
   return { id, destination, recording };
+}
+function previewRouting(account,site,data){
+  const preview=routingPlans.preview(account,site,data.failed??[],data.digit,data.scenario,data.caller);
+  if(preview.menuStatus==='blocked-caller')return preview;
+  const risk=screeningJobs.route(account,site,data.caller);
+  if(risk?.blocked)return {steps:[],next:null,menuStatus:'blocked-screening',screening:risk};
+  const flow=flowPlans.forSite(account,site,data);if(flow)return flow;
+  if(preview.menuStatus==='invalid-digit')return preview;
+  preview.steps=workbench.apply(account,preview.steps,data);
+  return {...preview,...policies.apply(account,site,preview.steps,data)};
 }
 function arrive(site, source, live = false, context = {}) {
   if (query('SELECT site FROM number_management WHERE site=? AND quarantined=1',site.id).length) {
@@ -303,6 +322,7 @@ const handleVoice = voiceHandler({
 const invoices = billing({ query, run, transaction, id: randomUUID, now, fail });
 const exchange = network(db, { query, run, transaction, fail, required, whole, phone, now });
 function queueEvent(account,event) {
+  alertJobs.event(account,event);
   if (event.call?.id) {
     const context=query('SELECT context FROM call_marketing_context WHERE call=?',event.call.id)[0];
     if (context) event={...event,attribution:JSON.parse(context.context)};
@@ -320,6 +340,7 @@ const comms = communications(db, { query, run, fail, required, phone, now });
 const insights = analytics(db, { query, run, required, fail, now });
 const ops = operations(db, { query, run, transaction, required, fail, now, addSite,
   onAudit: (account,event) => {
+    if(/invoice|payment|payout|settle|adjustment/.test(event.operation))alertJobs.event(account,{id:event.id,type:'money.changed'});
     if (query("SELECT provider FROM integration_connections WHERE account=? AND provider='webhook' AND enabled=1",account).length) {
       deliveries.enqueue(account,'webhook',event.id,event);
     }
@@ -333,18 +354,22 @@ const deliveries = delivery(db, { query, run, transaction, required, fail, now }
   if (!query('SELECT id FROM '+table+' WHERE id=? AND account=?',result.request,account).length) fail('Unknown provider request.',404);
   return result.type==='carrier'?numbers.event(result):result.type==='bid'?bidAuctions.event(result):intelligenceJobs.event(result);
 },recording:(account,id)=>life.recording(account,id)});
+const alertJobs=emailAlerts(db,{query,run,transaction,fail,now,deliveries});
 const pixels=trackingPixels(db,{query,run,transaction,required,fail,now,deliveries});
 const historyImports=callImport(db,{query,run,transaction,required,fail,now});
 const resets = recovery(db, { query, run, transaction, required, fail, now, deliveries });
 const signup = registration(db, {query,run,transaction,required,fail,now,deliveries});
 const policies = routingPolicies(db, { query, run, required, whole, fail });
 const workbench=routingWorkbench(db,{query,run,transaction,fail,now,routes:routingPlans});
+const screeningJobs=screening(db,{query,run,transaction,fail,required,now});
+const flowPlans=flows(db,{query,run,transaction,fail,required,now,workbench});
 const life = lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries });
 const numbers = numberWorkflows(db,{query,run,transaction,required,whole,fail,now,shop,deliveries,addSite,
   enable:(site,source)=>enableNumber(db,site,source)});
 const intelligenceJobs=intelligence(db,{query,run,transaction,required,whole,fail,now,deliveries,shop,invoices,life});
 const bidAuctions=auctions(db,{query,run,transaction,required,whole,fail,now,deliveries,exchange});
 if (process.argv[2] === '--maintenance') {
+  alertJobs.schedule();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);
     bidAuctions.expire(account.id);
@@ -364,6 +389,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
+      try { alertJobs.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
           shop.renew(account.id);
@@ -383,7 +409,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
 const pageAliases={
   '/dashboard':'/overview','/sites':'/websites','/clients':'/renters','/routing':'/handling',
   '/wallet':'/workspace-tools?tab=commerce','/rtb':'/workspace-tools?tab=auctions',
-  '/blocklist':'/handling?tab=lists','/flows':'/handling?tab=flows',
+  '/blocklist':'/handling?tab=lists',
   '/numbers/buy':'/workspace-tools?tab=numbers','/numbers/port':'/workspace-tools?tab=numbers',
   '/payouts':'/invoices?tab=payouts','/disputes':'/invoices?tab=disputes',
   '/settings/account':'/settings','/settings/team':'/settings?tab=team',
@@ -392,6 +418,13 @@ const pageAliases={
   '/settings/integrations':'/settings?tab=integrations','/settings/developers':'/operations'
 };
 const assets = {
+  '/settings/email-alerts':['index.html','text/html'],
+  '/alerts.js':['alerts.js','text/javascript'],
+  '/tcpa':['index.html','text/html'],
+  '/screening.js':['screening.js','text/javascript'],
+  '/flows':['index.html','text/html'],
+  '/flows/audio':['index.html','text/html'],
+  '/flows.js':['flows.js','text/javascript'],
   '/targets': ['index.html','text/html'],
   '/targets/new': ['index.html','text/html'],
   '/targets/groups': ['index.html','text/html'],
@@ -512,6 +545,7 @@ const server = createServer(async (req, res) => {
       query('SELECT 1');
       return json({ status: 'ok' });
     }
+    if(req.method==='POST'&&pathname==='/api/v1/screen'){const key=ops.authorize(req,'screen');return json({data:screeningJobs.api(key.account,(await body(req,100000)).phones)});}
     if (req.method === 'GET' && ['/api/v1/sites', '/api/v1/campaigns', '/api/v1/scopes'].includes(pathname)) {
       return json(ops.resource(req, pathname === '/api/v1/scopes' ? null : pathname.split('/').at(-1)));
     }
@@ -524,7 +558,7 @@ const server = createServer(async (req, res) => {
       fail('Inbound voice is paused.', 503);
     }
     if (await handleVoice(req, res, pathname)) return;
-    if (req.method === 'POST' && req.headers.origin) {
+    if (['POST','PUT','PATCH','DELETE'].includes(req.method) && req.headers.origin) {
       const expectedOrigin = (production ? 'https://' : 'http://') + req.headers.host;
       if (req.headers.origin !== expectedOrigin) fail('Request origin does not match this site.', 403);
     }
@@ -656,6 +690,10 @@ const server = createServer(async (req, res) => {
       ops.audit(user, pathname);
       return json(result);
     }
+    if(!user.renter&&pathname==='/api/email-alerts'){
+      if(req.method==='GET')return json(alertJobs.read(user));
+      if(req.method==='POST')return json(alertJobs.save(user,await body(req)));
+    }
     if (req.method === 'POST' && user.role === 'viewer') fail('This account has read-only access.', 403);
     if (user.renter) fail('Use your renter portal.', 403);
     if (req.method === 'GET' && pathname === '/api/workspace-tools') {
@@ -665,6 +703,24 @@ const server = createServer(async (req, res) => {
         auctions:bidAuctions.read(user.account) });
     }
     if(req.method==='GET'&&pathname==='/api/routing-workbench')return json(workbench.read(user.account));
+    if(req.method==='GET'&&pathname==='/api/screening')return json(screeningJobs.read(user.account));
+    if(req.method==='GET'&&pathname==='/api/screening/batch'){const id=new URL(req.url,'http://localhost').searchParams.get('id');return json(screeningJobs.batch(user.account,id));}
+    if(req.method==='POST'&&pathname.startsWith('/api/screening/')){const result=screeningJobs.write(user,pathname.slice('/api/screening/'.length),await body(req,6000000));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/flows')return json(flowPlans.read(user.account));
+    if(req.method==='GET'&&pathname==='/api/flows/detail'){
+      const params=new URL(req.url,'http://localhost').searchParams;return json(flowPlans.detail(user.account,params.get('id'),params.get('revision')||undefined));
+    }
+    const promptAudio=/^\/api\/flow-audio\/([\w-]+)$/.exec(pathname);
+    if(req.method==='GET'&&promptAudio){const row=flowPlans.audio(user.account,promptAudio[1]);res.writeHead(200,{'Content-Type':row.mime,'Content-Length':row.bytes.length});return res.end(Buffer.from(row.bytes));}
+    if(req.method==='PUT'&&pathname==='/api/flow-audio'){
+      if(!['owner','operator'].includes(user.role))fail('Operator access required.',403);
+      const bytes=await readBodyBytes(req,10*1024*1024);
+      const result=flowPlans.upload(user,new URL(req.url,'http://localhost').searchParams.get('name'),String(req.headers['content-type']||'').split(';')[0],bytes);
+      ops.audit(user,pathname);return json(result,201);
+    }
+    if(req.method==='POST'&&pathname.startsWith('/api/flows/')){
+      const result=flowPlans.write(user,pathname.slice('/api/flows/'.length),await body(req,250000));ops.audit(user,pathname);return json(result);
+    }
     if(req.method==='GET'&&pathname==='/api/call-import')return json(historyImports.read(user.account));
     if(req.method==='POST'&&pathname.startsWith('/api/call-import/')){
       const result=historyImports.write(user,pathname.slice('/api/call-import/'.length),await body(req,2500000));
@@ -876,10 +932,7 @@ const server = createServer(async (req, res) => {
       const data = await body(req);
       const site = required(data.site, 'site');
       if (!pathname.endsWith('/preview')) return json(routingPlans.save(user.account,site,data.routes));
-      const preview=routingPlans.preview(user.account,site,data.failed??[],data.digit,data.scenario,data.caller);
-      preview.steps=workbench.apply(user.account,preview.steps,data);
-      return json(['blocked-caller','invalid-digit'].includes(preview.menuStatus) ? preview :
-        {...preview,...policies.apply(user.account,site,preview.steps,data)});
+      return json(previewRouting(user.account,site,data));
     }
     if (req.method === 'GET' && pathname === '/api/network') return json(exchange.list(user.account, user.role));
     if (req.method === 'POST' && pathname.startsWith('/api/network/')) {

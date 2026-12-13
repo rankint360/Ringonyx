@@ -101,6 +101,12 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
     } else if (['registration-pending','account-approved'].includes(payload.type)) {
       subject = payload.type === 'account-approved' ? 'Your Ringonyx account is approved' : 'Your Ringonyx registration is pending';
       text = subject+(payload.workspace ? '\nWorkspace '+payload.workspace : '');
+    } else if (payload.type === 'workspace-alert') {
+      subject = 'Ringonyx workspace notification';
+      text = (payload.workspace || 'Workspace')+'\n'+JSON.stringify(payload.event,null,2);
+    } else if (payload.type === 'workspace-digest') {
+      subject = 'Your Ringonyx summary';
+      text = (payload.workspace || 'Workspace')+'\n'+JSON.stringify({period:payload.period,summary:payload.summary},null,2);
     } else throw Error('Unsupported email template.');
     const request = json(service==='resend'
       ? {from:need('from'),to:[payload.recipient],subject,text}

@@ -136,7 +136,7 @@ export function lifecycle(db, { query, run, transaction, required, whole, fail, 
         return {saved:true};
       }
       if (action === 'retention') {
-        if (![30,90,180,365].includes(data.days)) fail('Choose 30, 90, 180, or 365 days.');
+        if (![0,30,90,180,365,730].includes(data.days)) fail('Choose 30, 90, 180, 365, 730 days, or 0 for no automatic expiry.');
         run('INSERT INTO recording_policy VALUES (?,?) ON CONFLICT(account) DO UPDATE SET days=excluded.days',account,data.days);
         return {saved:true};
       }
@@ -233,6 +233,7 @@ export function lifecycle(db, { query, run, transaction, required, whole, fail, 
         if (schedule) run('UPDATE billing_schedule SET last_period=? WHERE account=?',period,account);
       }
       const days = query('SELECT days FROM recording_policy WHERE account=?',account)[0]?.days ?? 180;
+      if(days===0)return {invoices:results,recordingsDeleted:0};
       const cutoff = new Date(Date.parse(now())-days*86400000).toISOString();
       const deleted = run(`UPDATE recordings SET bytes=NULL,deleted=? WHERE deleted IS NULL AND created<?
         AND call IN (SELECT c.id FROM calls c JOIN sites s ON s.id=c.site WHERE s.account=?)`,now(),cutoff,account).changes;
