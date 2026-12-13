@@ -28,7 +28,7 @@ test('versioned call flows branch, fall back, preserve traces and bound loops wi
  await api('flows/save',{name:'Invalid edge',definition:{nodes:[{id:'a',type:'play',label:'Invalid',next:'missing'}]}},400);
  await api('flows/save',{name:'Foreign target',definition:{nodes:[{id:'a',type:'target',label:'Invalid',target:'foreign'}]}},404);
  const restored=await api('flows/restore',{id:flow.id,revision:flow.revision,expectedRevision:changed.revision});assert.notEqual(restored.revision,flow.revision);
- assert.equal((await api('flows/simulate',{id:flow.id,context})).terminal,'target');
+ assert.equal((await api('flows/simulate',{id:flow.id,context})).terminal,'target');const historical=await api('call-detail?id='+call.id);assert.equal(historical.flow_revision,flow.revision);assert.equal(JSON.parse(historical.flow_trace).answers.zip,'75001');
  const split=await api('flows/save',{name:'Split',definition:{nodes:[{id:'split',type:'split',label:'Split',paths:[{weight:50,next:'a'},{weight:50,next:'b'}]},{id:'a',type:'hangup',label:'A'},{id:'b',type:'voicemail',label:'B'}]}});
  assert.deepEqual(await api('flows/simulate',{id:split.id,context:{seed:'stable'}}),await api('flows/simulate',{id:split.id,context:{seed:'stable'}}));
  const uploaded=await fetch(origin+'/api/flow-audio?name=Greeting',{method:'PUT',headers:{'X-Ringonyx-Operator':'flow-test','Content-Type':'audio/wav'},body:Buffer.from('RIFFtest')});assert.equal(uploaded.status,201);const audio=await uploaded.json();

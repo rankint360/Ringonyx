@@ -42,6 +42,8 @@ function history(calls, operator) {
       ${operator && call.routing_steps ? '<ul>' + JSON.parse(call.routing_steps).map(step =>
         '<li>' + escape(step.label) + ' · ' + escape(step.reason || (step.attempted ? 'Failed' : 'Available')) + '</li>'
       ).join('') + '</ul>' : ''}
+      ${operator && call.flow_trace ? '<h3>Flow decision</h3><p>Version '+escape(call.flow_revision)+'  -  '+escape(call.flow_terminal)+'</p><pre>'+escape(JSON.stringify(JSON.parse(call.flow_trace),null,2))+'</pre>' : ''}
+      ${operator && call.group_decision ? '<h3>Group decision</h3><pre>'+escape(JSON.stringify(JSON.parse(call.group_decision),null,2))+'</pre>' : ''}
       </details></td></tr>`).join('')}</tbody></table></div>
     ${calls.length ? '' : '<p>No calls yet.</p>'}</section>`;
 }

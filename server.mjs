@@ -121,6 +121,7 @@ const routes = {
     il.invoice, cc.sid IS NOT NULL AS carrier, ca.campaign, ca.number AS tracking_number,
     sr.destination AS simulated_destination, sr.menu_status AS simulated_menu_status, sr.steps AS routing_steps,
     cx.caller AS caller_number,cx.zip AS caller_zip,ci.source AS imported_from,ci.external_id AS imported_reference,ci.revenue AS historical_revenue,
+    fe.revision AS flow_revision,fe.trace AS flow_trace,fe.terminal AS flow_terminal,gd.decision AS group_decision,
     rd.disclosure AS simulated_disclosure, rd.decision AS simulated_recording_decision
     FROM calls c JOIN sites s ON s.id=c.site
     LEFT JOIN assignments a ON a.id=c.assignment LEFT JOIN renters r ON r.id=a.renter
@@ -129,6 +130,7 @@ const routes = {
     LEFT JOIN carrier_calls cc ON cc.call=c.id
     LEFT JOIN call_attribution ca ON ca.call=c.id LEFT JOIN simulated_routes sr ON sr.call=c.id
     LEFT JOIN call_context cx ON cx.call=c.id
+    LEFT JOIN flow_evidence fe ON fe.call=c.id LEFT JOIN group_call_details gd ON gd.call=c.id
     LEFT JOIN simulated_recording_decisions rd ON rd.call=c.id`
 };
 const query = (sql, ...args) => db.prepare(sql).all(...args);
@@ -264,7 +266,7 @@ function simulate(site, source, account, data) {
   routingPlans.snapshot(id, decision);
   flowPlans.snapshot(id,decision);
   if(!destination)alertJobs.event(account,{id:'routing-warning:'+id,type:'workspace.warning',call:{id}});
-  workbench.snapshot(account,id,destination);
+  workbench.snapshot(account,id,destination,decision);
   run('INSERT INTO call_context VALUES (?,?,?)',id,data.caller ? phone(data.caller):'',typeof data.zip==='string'?data.zip:'');
   const recording = comms.simulateRecording(id, site.id, destination, data.recordingConsent);
   return { id, destination, recording };
@@ -275,6 +277,7 @@ function previewRouting(account,site,data){
   const risk=screeningJobs.route(account,site,data.caller);
   if(risk?.blocked)return {steps:[],next:null,menuStatus:'blocked-screening',screening:risk};
   const flow=flowPlans.forSite(account,site,data);if(flow)return flow;
+  const group=workbench.groupPreview(account,site,data);if(group)return group;
   if(preview.menuStatus==='invalid-digit')return preview;
   preview.steps=workbench.apply(account,preview.steps,data);
   return {...preview,...policies.apply(account,site,preview.steps,data)};
@@ -612,7 +615,7 @@ const server = createServer(async (req, res) => {
         : query('SELECT id, name, account FROM renters WHERE id=?', renterId);
       if (!renter) fail('Portal link not found', 404);
       const calls = query(routes.calls + ' WHERE a.renter=? AND s.account=? ORDER BY c.created DESC', renter.id, renter.account);
-      for (const call of calls) delete call.routing_steps;
+      for (const call of calls)for(const key of ['routing_steps','flow_trace','flow_revision','flow_terminal','group_decision'])delete call[key];
       return json({ renter: renter.name, brand: ops.brand(renter.account), invoices: invoices.forRenter(renter.id), calls, recordings:life.forRenter(renter.id) });
     }
     if (req.method === 'POST' && pathname === '/api/login') {
