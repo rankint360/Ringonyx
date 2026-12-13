@@ -176,7 +176,7 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
         if (!query('SELECT id FROM buyers WHERE id=? AND account=?', buyer, account).length) fail('Unknown buyer.', 404);
         const calls = query(`SELECT c.id, c.revenue FROM network_calls c
           LEFT JOIN network_invoice_lines l ON l.call=c.id
-          WHERE c.account=? AND c.buyer=? AND c.revenue>0 AND l.call IS NULL`, account, buyer);
+          WHERE c.account=? AND c.buyer=? AND c.revenue>0 AND l.call IS NULL AND (? IS NULL OR COALESCE((SELECT created FROM network_settlement_times st WHERE st.call=c.id),c.created)<?)`, account, buyer,data.before||null,data.before||null);
         if (!calls.length) fail('No uninvoiced buyer charges.', 409);
         const id = randomUUID();
         run('INSERT INTO network_invoices VALUES (?, ?, ?)', id, buyer, now());

@@ -1,3 +1,5 @@
+import {customerSchedules} from './customer-schedules.mjs';
+import {routingRules} from './routing-rules.mjs';
 import { accountAccess, initializeAccounts, provision } from './accounts.mjs';
 import { management } from './management.mjs';
 import { hostRouting } from './host-routing.mjs';
@@ -108,7 +110,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -129,7 +131,7 @@ const routes = {
     sr.destination AS simulated_destination, sr.menu_status AS simulated_menu_status, sr.steps AS routing_steps,
     cx.caller AS caller_number,cx.zip AS caller_zip,ci.source AS imported_from,ci.external_id AS imported_reference,ci.revenue AS historical_revenue,
     rc.state AS caller_state,cp.result AS protection_result,COALESCE(qa.reason,CASE WHEN cp.result='blocked' THEN 'Caller did not pass the press-1 filter.' END) AS qualification_reason,qa.duplicate_of,an.disposition,an.note AS operator_note,an.tags AS operator_tags,
-    fe.revision AS flow_revision,fe.trace AS flow_trace,fe.terminal AS flow_terminal,gd.decision AS group_decision,
+    fe.revision AS flow_revision,fe.trace AS flow_trace,fe.terminal AS flow_terminal,gd.decision AS group_decision,rrc.decision AS rule_decision,rrc.revision AS rule_revision,
     nce.minimum AS buyer_minimum,nd.bid AS buyer_agreed_rate,nb.name AS buyer_name,COALESCE(nc.revenue,0) AS buyer_cents,nc.id AS direct_network_call,nli.invoice AS buyer_invoice,nq.reason AS buyer_qualification_reason,
     rd.disclosure AS simulated_disclosure, rd.decision AS simulated_recording_decision
     FROM calls c JOIN sites s ON s.id=c.site
@@ -143,7 +145,7 @@ const routes = {
     LEFT JOIN call_protection_events cp ON cp.call=c.id
     LEFT JOIN call_report_context rc ON rc.call=c.id
     LEFT JOIN call_qualification_evidence qa ON qa.call=c.id LEFT JOIN call_annotations an ON an.call=c.id
-    LEFT JOIN flow_evidence fe ON fe.call=c.id LEFT JOIN group_call_details gd ON gd.call=c.id
+    LEFT JOIN flow_evidence fe ON fe.call=c.id LEFT JOIN routing_rule_calls rrc ON rrc.call=c.id LEFT JOIN group_call_details gd ON gd.call=c.id
     LEFT JOIN simulated_recording_decisions rd ON rd.call=c.id`
 };
 const query = (sql, ...args) => db.prepare(sql).all(...args);
@@ -281,7 +283,7 @@ function simulate(site, source, account, data) {
   run('INSERT INTO calls VALUES (?, ?, ?, ?, ?, NULL, ?)', id, site.id, assignment?.id ?? null,
     source, now(), destination ? 'pending' : decision.menuStatus?.startsWith('blocked-')?'blocked':'unrouted');
   const direct=reserveDirectBuyer(account,site.id,id,destination,data);if(direct&&direct.outcome!=='pending'){destination=null;decision.steps=decision.steps.map(s=>({...s,attempted:true,reason:'Buyer contract capacity, budget or eligibility unavailable'}));decision.next=null;decision.menuStatus='buyer-unavailable';run("UPDATE calls SET outcome='unrouted',assignment=NULL WHERE id=?",id);}
-  routingPlans.snapshot(id, decision);
+  routingPlans.snapshot(id, decision);rulePlans.snapshot(id,decision,destination);
   flowPlans.snapshot(id,decision);
   if(!destination)alertJobs.event(account,{id:'routing-warning:'+id,type:'workspace.warning',call:{id}});
   workbench.snapshot(account,id,destination,decision);
@@ -296,6 +298,7 @@ function previewRouting(account,site,data){
   const risk=screeningJobs.route(account,site,data.caller);
   if(risk?.blocked)return {steps:[],next:null,menuStatus:'blocked-screening',screening:risk};
   if(policies.gate(account,site,data).closed){const closed=policies.apply(account,site,preview.steps,data);closed.steps=workbench.apply(account,closed.steps,data);return {...closed,next:closed.steps.find(step=>!step.attempted)||null,menuStatus:'policy-closed'};}
+  const rule=rulePlans.forSite(account,site,data);if(rule)return rule;
   const flow=flowPlans.forSite(account,site,data);if(flow)return flow;
   const group=workbench.groupPreview(account,site,data);if(group)return group;
   if(preview.menuStatus==='invalid-digit')return preview;
@@ -314,7 +317,7 @@ function arrive(site, source, live = false, context = {}) {
   const buyerProject=query("SELECT id FROM setup_projects WHERE site=? AND account=? AND kind='buyer'",site.id,account)[0];
   if(buyerProject&&!query('SELECT id FROM assignments WHERE site=? AND ended IS NULL',site.id).length){
     // Live graph/media and simultaneous execution need a carrier executor; fail closed here.
-    const complex=query('SELECT site FROM site_flows WHERE site=? UNION SELECT site FROM site_target_groups WHERE site=?',site.id,site.id).length;
+    const complex=query('SELECT site FROM site_flows WHERE site=? UNION SELECT site FROM site_target_groups WHERE site=? UNION SELECT site FROM site_routing_rules WHERE site=?',site.id,site.id,site.id).length;
     const decision=complex?{steps:[],next:null,menuStatus:'carrier-executor-required'}:previewRouting(account,site.id,context);
     let destination=decision.next?.destination||null;
     if(live&&destination&&query('SELECT v.site FROM voice_numbers v JOIN sites s ON s.id=v.site WHERE s.number=?',destination).length)destination=null;
@@ -408,20 +411,22 @@ const signup = registration(db, {query,run,transaction,required,fail,now,deliver
 const policies = routingPolicies(db, { query, run, required, whole, fail });
 const workbench=routingWorkbench(db,{query,run,transaction,fail,now,routes:routingPlans});
 const screeningJobs=screening(db,{query,run,transaction,fail,required,now});
+const rulePlans=routingRules(db,{query,run,transaction,fail,now,workbench});
 const flowPlans=flows(db,{query,run,transaction,fail,required,now,workbench});
-const life = lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries });
+const life = lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries,scheduled:(account,kind,party)=>scheduleJobs.enabled(account,kind,party) });
 const numbers = numberWorkflows(db,{query,run,transaction,required,whole,fail,now,shop,deliveries,addSite,
   enable:(site,source)=>enableNumber(db,site,source)});
 const intelligenceJobs=intelligence(db,{query,run,transaction,required,whole,fail,now,deliveries,shop,invoices,life});
 const financeJobs=financeWorkbench(db,{query,run,transaction,required,fail,now,invoices,exchange,life});
 const applicationJobs=application(db,{query,run,transaction,required,whole,phone,fail,now,write,shop,exchange,invoices,workbench,comms});
 const bidAuctions=auctions(db,{query,run,transaction,required,whole,fail,now,deliveries,exchange});
+const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
   alertJobs.schedule();historyImports.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);
     bidAuctions.expire(account.id);
-    life.run(account.id);
+    life.run(account.id);scheduleJobs.run(account.id);
   }
   console.log(JSON.stringify(await deliveries.dispatch()));
   db.close();
@@ -442,7 +447,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
       for (const account of accounts) {
         try {
           shop.renew(account.id);
-          life.run(account.id);
+          life.run(account.id);scheduleJobs.run(account.id);
         } catch(error) {
           console.error('Workspace maintenance failed:',account.id,error.message);
         }
@@ -524,6 +529,9 @@ const assets = {
   '/websites': ['index.html', 'text/html'],
   '/renters': ['index.html', 'text/html'],
   '/buyers': ['index.html', 'text/html'],
+  '/billing-schedules':['index.html','text/html'],
+  '/billing-schedules.js':['billing-schedules.js','text/javascript'],
+  '/routing-rules.js':['routing-rules.js','text/javascript'],
   '/handling': ['index.html', 'text/html'],
   '/invoices': ['index.html', 'text/html'],
   '/manage.js': ['manage.js', 'text/javascript'],
@@ -705,7 +713,7 @@ const server = createServer(async (req, res) => {
         : query('SELECT id, name, account FROM renters WHERE id=?', renterId);
       if (!renter||portalDomain&&renter.account!==portalDomain.account) fail('Portal link not found', 404);
       const calls = query(routes.calls + ' WHERE a.renter=? AND s.account=? ORDER BY c.created DESC', renter.id, renter.account);
-      for (const call of calls)for(const key of ['routing_steps','flow_trace','flow_revision','flow_terminal','group_decision','operator_note','operator_tags','disposition'])delete call[key];
+      for (const call of calls)for(const key of ['rule_decision','rule_revision','routing_steps','flow_trace','flow_revision','flow_terminal','group_decision','operator_note','operator_tags','disposition'])delete call[key];
       return json({ renter: renter.name, brand: brandJobs.public(renter.account), invoices: invoices.forRenter(renter.id), calls, recordings:life.forRenter(renter.id) });
     }
     if (req.method === 'POST' && pathname === '/api/login') {
@@ -807,10 +815,15 @@ const server = createServer(async (req, res) => {
         revisions:routingPlans.revisions(user.account),numbers:numbers.read(user.account),intelligence:intelligenceJobs.read(user.account),
         auctions:bidAuctions.read(user.account) });
     }
+    if(req.method==='GET'&&pathname==='/api/customer-schedules')return json(scheduleJobs.read(user.account));
+    if(req.method==='POST'&&pathname==='/api/customer-schedules'){const result=scheduleJobs.save(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='POST'&&pathname==='/api/customer-schedules/run'){if(user.role!=='owner')fail('Financial access required.',403);const result=scheduleJobs.run(user.account);ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/routing-rules')return json(rulePlans.read(user.account));
+    if(req.method==='POST'&&pathname.startsWith('/api/routing-rules/')){const result=rulePlans.write(user,pathname.slice('/api/routing-rules/'.length),await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/routing-workbench')return json(workbench.read(user.account));
     if(req.method==='GET'&&pathname==='/api/finance-workbench')return json(financeJobs.read(user.account));
     if(req.method==='POST'&&pathname.startsWith('/api/finance-workbench/')){const result=financeJobs.write(user,pathname.slice('/api/finance-workbench/'.length),await body(req));ops.audit(user,pathname);return json(result);}
-    if(req.method==='GET'&&pathname==='/api/number-overview')return json(query(`SELECT s.*,COALESCE(m.quarantined,0) AS quarantined,COALESCE(m.monthly_cents,0) AS monthly_cents,r.name AS renter_name,COALESCE((SELECT b.name FROM setup_projects p JOIN buyers b ON b.id=p.party WHERE p.site=s.id AND p.kind='buyer' ORDER BY p.created DESC LIMIT 1),'') AS buyer_name,(SELECT group_concat(label,', ') FROM site_routes WHERE site=s.id) AS phones,(SELECT MAX(created) FROM calls WHERE site=s.id) AS last_call,(SELECT COUNT(*) FROM calls WHERE site=s.id AND created>=?) AS recent_calls,(SELECT COUNT(*) FROM inbound_messages WHERE site=s.id) AS texts,(SELECT g.name FROM site_target_groups l JOIN target_groups g ON g.id=l.group_id WHERE l.site=s.id) AS target_group,(SELECT f.name FROM site_flows l JOIN call_flows f ON f.id=l.flow WHERE l.site=s.id) AS flow FROM sites s LEFT JOIN number_management m ON m.site=s.id LEFT JOIN assignments a ON a.site=s.id AND a.ended IS NULL LEFT JOIN renters r ON r.id=a.renter WHERE s.account=? ORDER BY s.name`,new Date(Date.now()-30*86400000).toISOString(),user.account));
+    if(req.method==='GET'&&pathname==='/api/number-overview')return json(query(`SELECT s.*,COALESCE(m.quarantined,0) AS quarantined,COALESCE(m.monthly_cents,0) AS monthly_cents,r.name AS renter_name,COALESCE((SELECT b.name FROM setup_projects p JOIN buyers b ON b.id=p.party WHERE p.site=s.id AND p.kind='buyer' ORDER BY p.created DESC LIMIT 1),'') AS buyer_name,(SELECT group_concat(label,', ') FROM site_routes WHERE site=s.id) AS phones,(SELECT MAX(created) FROM calls WHERE site=s.id) AS last_call,(SELECT COUNT(*) FROM calls WHERE site=s.id AND created>=?) AS recent_calls,(SELECT COUNT(*) FROM inbound_messages WHERE site=s.id) AS texts,(SELECT g.name FROM site_target_groups l JOIN target_groups g ON g.id=l.group_id WHERE l.site=s.id) AS target_group,(SELECT r.name FROM site_routing_rules b JOIN routing_rules r ON r.id=b.rule WHERE b.site=s.id) AS routing_rule,(SELECT f.name FROM site_flows l JOIN call_flows f ON f.id=l.flow WHERE l.site=s.id) AS flow FROM sites s LEFT JOIN number_management m ON m.site=s.id LEFT JOIN assignments a ON a.site=s.id AND a.ended IS NULL LEFT JOIN renters r ON r.id=a.renter WHERE s.account=? ORDER BY s.name`,new Date(Date.now()-30*86400000).toISOString(),user.account));
     if(req.method==='GET'&&pathname==='/api/rtb-metrics')return json({requests:query('SELECT kind,day,count FROM network_request_metrics WHERE account=? ORDER BY day DESC',user.account),auctions:bidAuctions.read(user.account),targets:query(`SELECT t.auction,t.buyer,b.name,r.cents,r.timely,j.state,j.error FROM auction_targets t JOIN auctions a ON a.id=t.auction JOIN buyers b ON b.id=t.buyer LEFT JOIN auction_bids r ON r.auction=t.auction AND r.buyer=t.buyer LEFT JOIN delivery_jobs j ON j.reference=t.auction || ':' || t.buyer AND j.provider='bidding' AND j.account=a.account WHERE a.account=? ORDER BY a.created DESC LIMIT 5000`,user.account)});
     if(req.method==='GET'&&pathname==='/api/reporting')return json({calls:query(routes.calls+' WHERE s.account=? ORDER BY c.created DESC',user.account),network:exchange.list(user.account,'viewer').calls,costs:query('SELECT created,cents,kind FROM usage_events WHERE account=?',user.account)});
     if(req.method==='GET'&&pathname==='/api/audit'){const params=new URL(req.url,'http://localhost').searchParams,actor=(params.get('actor')||'').slice(0,100),operation=(params.get('operation')||'').slice(0,100),from=params.get('from')||'0000-01-01',through=params.get('through')||'9999-12-31';if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(through)||from>through)fail('Choose valid audit dates.');return json(query('SELECT id,actor,operation,created FROM workspace_audit WHERE account=? AND instr(lower(actor),lower(?))>0 AND instr(lower(operation),lower(?))>0 AND substr(created,1,10)>=? AND substr(created,1,10)<=? ORDER BY created DESC,id LIMIT 1000',user.account,actor,operation,from,through));}

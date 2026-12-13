@@ -30,4 +30,12 @@ test('group strategies propagate edits and reserve shared capacity across attach
  assert.equal(JSON.parse((await api('call-detail?id='+call.id)).group_decision).strategy,'round-robin');assert.equal((await preview()).steps.length,1);assert.equal((await preview()).next.destination,'+12145550702');
  await api('routing-workbench/group-detach',{site:a.id});assert.equal((await api('routing-workbench')).groups[0].sites.length,1);
  await api('routing-workbench/group-save',{name:'Foreign member',members:['foreign']},404);
+ const childGroup=await api('routing-workbench/group-save',{name:'Child',members:[first.id],config:{strategy:'priority',limits:{concurrency:1}}});
+ const parent=await api('routing-workbench/group-save',{name:'Parent',members:[],children:[childGroup.id],config:{strategy:'priority',limits:{concurrency:2}}});
+ await api('routing-workbench/attach',{site:a.id,group:parent.id});await api('routing-workbench/attach',{site:b.id,group:childGroup.id});
+ const nested=await api('calls',{number:'+12145550700',source:'Nested'},201);assert.equal(nested.destination,'+12145550701');assert.deepEqual(JSON.parse((await api('call-detail?id='+nested.id)).group_decision).groupPath,[parent.id,childGroup.id]);assert.equal((await preview(b)).next,null);
+ await api('calls/'+nested.id+'/complete',{outcome:'missed',duration:0});assert.equal((await preview(b)).next.destination,'+12145550701');
+ await api('routing-workbench/group-save',{id:childGroup.id,name:'Cycle',members:[first.id],children:[parent.id],config:{strategy:'priority'}},400);assert.deepEqual((await api('routing-workbench')).groups.find(g=>g.id===childGroup.id).children,[]);
+ await api('routing-workbench/group-save',{name:'Foreign child',members:[],children:['foreign']},404);
+
 });

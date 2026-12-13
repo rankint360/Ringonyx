@@ -158,7 +158,7 @@ export function billing({ query, run, transaction, id, now, fail }) {
     forRenter(renter) {
       return invoiceDetails(query(summary + ' WHERE i.renter=? GROUP BY i.id ORDER BY i.created DESC', renter));
     },
-    create(account, renter, period) {
+    create(account, renter, period, before=null) {
       return transaction(() => {
         verifyRenter(account, renter);
         const [rate] = period ? query(`SELECT cents FROM rental_rates WHERE renter=? AND effective<=?
@@ -168,12 +168,12 @@ export function billing({ query, run, transaction, id, now, fail }) {
           JOIN calls c ON c.id=ch.call JOIN sites s ON s.id=c.site
           JOIN assignments a ON a.id=c.assignment
           LEFT JOIN invoice_lines l ON l.call=ch.call
-          WHERE a.renter=? AND s.account=? AND l.call IS NULL AND (? IS NULL OR substr(c.created,1,7)=?)`,
-        renter, account, period, period);
+          WHERE a.renter=? AND s.account=? AND ch.cents>0 AND l.call IS NULL AND (? IS NULL OR substr(c.created,1,7)=?) AND (? IS NULL OR COALESCE((SELECT created FROM call_completion_times ct WHERE ct.call=c.id),c.created)<?)`,
+        renter, account, before?null:period, before?null:period,before,before);
         const bookings = query(`SELECT b.id, b.cents FROM booking_charges b
           JOIN calls c ON c.id=b.call JOIN assignments a ON a.id=c.assignment
-          WHERE b.account=? AND a.renter=? AND b.invoice IS NULL AND (? IS NULL OR substr(b.created,1,7)=?)`,
-        account, renter, period, period);
+          WHERE b.account=? AND a.renter=? AND b.invoice IS NULL AND (? IS NULL OR substr(b.created,1,7)=?) AND (? IS NULL OR b.created<?)`,
+        account, renter, before?null:period, before?null:period,before,before);
         if (!charges.length && !bookings.length && !rent) fail('There are no unbilled charges for this renter.', 409);
         const invoice = id();
         run('INSERT INTO invoices VALUES (?, ?, ?, ?)', invoice, account, renter, now());

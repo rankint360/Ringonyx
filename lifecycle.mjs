@@ -1,5 +1,5 @@
 import { randomUUID,createHash } from 'node:crypto';
-export function lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries }) {
+export function lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries,scheduled=()=>false }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS invoice_lifecycle (
       kind TEXT NOT NULL, invoice TEXT NOT NULL, due TEXT NOT NULL, voided TEXT, reason TEXT,
@@ -217,6 +217,7 @@ export function lifecycle(db, { query, run, transaction, required, whole, fail, 
       const results = [];
       if (force || (due && schedule.last_period!==period)) {
         for (const renter of query('SELECT id FROM renters WHERE account=?',account)) {
+          if(scheduled(account,'renter',renter.id))continue;
           try {
             const previous = new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()-1,1)).toISOString().slice(0,7);
             const created = invoices.create(account,renter.id,schedule?.cadence==='monthly' ? previous:null);
@@ -226,6 +227,7 @@ export function lifecycle(db, { query, run, transaction, required, whole, fail, 
           } catch (error) { if (error.status!==409) throw error; }
         }
         for (const buyer of query('SELECT id FROM buyers WHERE account=?',account)) {
+          if(scheduled(account,'buyer',buyer.id))continue;
           try {
             const created = exchange.write(account,'invoices',{buyer:buyer.id});
             metadata(invoice(account,'buyer',created.id),new Date(Date.parse(now())+(schedule?.net_days ?? 30)*86400000).toISOString());

@@ -126,3 +126,6 @@ For subsequent sessions, append the date, STATUS.md step numbers, change, and ve
 
 
 | 2026-12-13 | Buyer/developer/protection continuation | Direct-number buyer accounting and invoicing, scoped REST/HTTP MCP, signed pre-dial blocks/spike challenges, group graph nodes, site-policy gates and expired preview cleanup. | 28 tests passed; local developer/protection UI inspected. Signed callbacks used fixtures only. No CallVane spend or saved mutations; full parity still open. |
+
+
+| 2026-12-13 | Routing and customer schedules | Added reusable rules/sticky eligibility/revision evidence, nested groups and hierarchy reservations, and per-customer invoice/manual publisher-statement schedules. | 31 tests passed, including DST/cutoff/no-transfer and scoped role checks; local browser saves confirmed. Source forms inspected and dismissed without saving or spending. |

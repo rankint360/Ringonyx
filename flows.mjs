@@ -127,7 +127,7 @@ export function flows(db,{query,run,transaction,fail,required,now,workbench}){
         const old=readFlow(account,data.id,data.revision);return this.write(user,'save',{id:old.id,name:old.name,definition:old.definition,expectedRevision:data.expectedRevision});
       }
       if(action==='attach'){
-        own('sites',account,data.site);if(data.flow){own('call_flows',account,data.flow);run('INSERT INTO site_flows VALUES (?,?) ON CONFLICT(site) DO UPDATE SET flow=excluded.flow',data.site,data.flow);}else run('DELETE FROM site_flows WHERE site=?',data.site);
+        own('sites',account,data.site);if(data.flow&&query('SELECT site FROM site_routing_rules WHERE site=?',data.site).length)fail('Detach the routing rule before attaching a call flow.',409);if(data.flow){own('call_flows',account,data.flow);run('INSERT INTO site_flows VALUES (?,?) ON CONFLICT(site) DO UPDATE SET flow=excluded.flow',data.site,data.flow);}else run('DELETE FROM site_flows WHERE site=?',data.site);
         return {saved:true};
       }
       if(action==='simulate')return evaluate(account,data.id,data.context||{});

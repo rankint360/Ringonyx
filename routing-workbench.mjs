@@ -7,6 +7,8 @@ export function routingWorkbench(db,{query,run,transaction,fail,now,routes}) {
     CREATE TABLE IF NOT EXISTS reusable_targets (id TEXT PRIMARY KEY,account TEXT NOT NULL REFERENCES accounts(id),name TEXT NOT NULL,destination TEXT NOT NULL,status TEXT NOT NULL,config TEXT NOT NULL,updated TEXT NOT NULL,UNIQUE(account,destination));
     CREATE TABLE IF NOT EXISTS target_groups (id TEXT PRIMARY KEY,account TEXT NOT NULL REFERENCES accounts(id),name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS target_group_members (group_id TEXT NOT NULL REFERENCES target_groups(id),target TEXT NOT NULL REFERENCES reusable_targets(id),PRIMARY KEY(group_id,target));
+    CREATE TABLE IF NOT EXISTS target_group_children(group_id TEXT NOT NULL REFERENCES target_groups(id),child TEXT NOT NULL REFERENCES target_groups(id),PRIMARY KEY(group_id,child));
+    CREATE TABLE IF NOT EXISTS nested_group_reservations(call TEXT NOT NULL REFERENCES calls(id),group_id TEXT NOT NULL REFERENCES target_groups(id),created TEXT NOT NULL,PRIMARY KEY(call,group_id));
     CREATE TABLE IF NOT EXISTS target_group_settings (group_id TEXT PRIMARY KEY REFERENCES target_groups(id),config TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS site_target_groups (site TEXT PRIMARY KEY REFERENCES sites(id),group_id TEXT NOT NULL REFERENCES target_groups(id));
     CREATE TABLE IF NOT EXISTS group_call_evidence (call TEXT PRIMARY KEY REFERENCES calls(id),group_id TEXT NOT NULL REFERENCES target_groups(id),created TEXT NOT NULL);
@@ -107,8 +109,8 @@ export function routingWorkbench(db,{query,run,transaction,fail,now,routes}) {
       if(rule.operator.startsWith('not-'))match=!match;
       if(!match)reasons.push('Tag rule failed: '+rule.field+' '+rule.operator);
     }
-    const evidence=kind==='group'?'group_call_evidence':'target_call_evidence',column=kind==='group'?'group_id':'target';
-    const calls=query(`SELECT e.created,c.outcome,COALESCE(ch.cents,0) AS cents FROM ${evidence} e JOIN calls c ON c.id=e.call LEFT JOIN charges ch ON ch.call=c.id WHERE e.${column}=?`,target.id);
+    const evidence=kind==='group'?'(SELECT call,group_id,created FROM group_call_evidence UNION SELECT call,group_id,created FROM nested_group_reservations)':'target_call_evidence',column=kind==='group'?'group_id':'target';
+    const calls=query(`SELECT e.created,c.outcome,COALESCE(ch.cents,0)+(SELECT COALESCE(SUM(n.revenue),0) FROM local_network_calls l JOIN network_calls n ON n.id=l.network_call WHERE l.call=c.id) AS cents FROM ${evidence} e JOIN calls c ON c.id=e.call LEFT JOIN charges ch ON ch.call=c.id WHERE e.${column}=?`,target.id);
     const counts={hour:0,day:0,week:0,month:0,total:0,concurrency:0};
     for(const call of calls){
       if(call.outcome==='pending')counts.concurrency++;
@@ -124,20 +126,24 @@ export function routingWorkbench(db,{query,run,transaction,fail,now,routes}) {
   const groupConfig=id=>{const saved=query('SELECT config FROM target_group_settings WHERE group_id=?',id)[0];return saved?JSON.parse(saved.config):{strategy:'priority',weights:{},...validate('',{allDay:true})};};
   return {
     groupPreview(account,site,context={},groupId=null){
-      const group=groupId?own('target_groups',account,groupId):query('SELECT g.* FROM site_target_groups s JOIN target_groups g ON g.id=s.group_id WHERE s.site=? AND g.account=?',site,account)[0];if(!group)return null;
-      const config=groupConfig(group.id),groupEvidence=evaluate(account,{id:group.id,status:'active',config:JSON.stringify(config)},context,'group');
-      let members=query('SELECT t.* FROM target_group_members m JOIN reusable_targets t ON t.id=m.target WHERE m.group_id=? ORDER BY m.rowid',group.id);
-      const ordinal=query('SELECT COUNT(*) AS count FROM group_call_evidence WHERE group_id=?',group.id)[0].count;
-      if(config.strategy==='round-robin'&&members.length){const start=ordinal%members.length;members=[...members.slice(start),...members.slice(0,start)];}
-      if(config.strategy==='weighted'&&members.length){const total=members.reduce((sum,t)=>sum+(config.weights[t.id]||1),0);let slot=createHash('sha256').update(String(context.seed||context.caller||ordinal)+':'+group.id).digest().readUInt32BE(0)%total;const chosen=members.find(t=>{slot-=config.weights[t.id]||1;return slot<0;});members=[chosen,...members.filter(t=>t.id!==chosen.id)];}
-      const steps=members.map((target,index)=>{const checked=evaluate(account,target,context),failed=(context.failed||[]).includes(target.destination)||(index===0&&['busy','no-answer','after-hours'].includes(context.scenario));return {target:target.id,label:target.name,destination:target.destination,targetEvidence:checked,attempted:!groupEvidence.eligible||!checked.eligible||failed,reason:!groupEvidence.eligible?'Group: '+groupEvidence.reasons.join('; '):checked.reasons.join('; ')||(failed?'Failed destination':null)};});
-      const available=steps.filter(s=>!s.attempted);return {group:group.id,strategy:config.strategy,groupEvidence,steps,next:available[0]||null,ringGroup:config.strategy==='ring-all'?available.map(s=>s.destination):[],menuStatus:'group:'+config.strategy};
+      const root=groupId?own('target_groups',account,groupId):query('SELECT g.* FROM site_target_groups s JOIN target_groups g ON g.id=s.group_id WHERE s.site=? AND g.account=?',site,account)[0];if(!root)return null;
+      const walk=(id,path=[])=>{if(path.includes(id)||path.length>=8)fail('Invalid or too-deep target group hierarchy.',409);const group=own('target_groups',account,id),config=groupConfig(id),groupEvidence=evaluate(account,{id,status:'active',config:JSON.stringify(config)},context,'group'),groupPath=[...path,id];
+        let members=[...query('SELECT t.* FROM target_group_members m JOIN reusable_targets t ON t.id=m.target WHERE m.group_id=? ORDER BY m.rowid',id).map(target=>({id:target.id,target})),...query('SELECT child FROM target_group_children WHERE group_id=? ORDER BY rowid',id).map(g=>({id:g.child,child:g.child}))];
+        const ordinal=query('SELECT COUNT(*) AS count FROM (SELECT call FROM group_call_evidence WHERE group_id=? UNION SELECT call FROM nested_group_reservations WHERE group_id=?)',id,id)[0].count;
+        if(config.strategy==='round-robin'&&members.length){const start=ordinal%members.length;members=[...members.slice(start),...members.slice(0,start)];}
+        if(config.strategy==='weighted'&&members.length){const total=members.reduce((sum,m)=>sum+(config.weights[m.id]||1),0);let slot=createHash('sha256').update(String(context.seed||context.caller||ordinal)+':'+id).digest().readUInt32BE(0)%total;const chosen=members.find(m=>(slot-=config.weights[m.id]||1)<0);members=[chosen,...members.filter(m=>m!==chosen)];}
+        let steps=members.flatMap(m=>{if(m.child)return walk(m.child,groupPath).steps;const target=m.target,checked=evaluate(account,target,context);return [{target:target.id,label:target.name,destination:target.destination,groupPath,targetEvidence:checked,attempted:!checked.eligible,reason:checked.reasons.join('; ')||null}];});
+        if(!groupEvidence.eligible)steps=steps.map(step=>({...step,attempted:true,reason:'Group '+group.name+': '+groupEvidence.reasons.join('; ')}));
+        steps=steps.map(step=>({...step,groupChecks:[{group:id,config,evidence:groupEvidence},...(step.groupChecks||[])]}));return {group:id,strategy:config.strategy,groupEvidence,steps};
+      };
+      const result=walk(root.id),seen=new Set();result.steps=result.steps.filter(step=>{if(seen.has(step.destination))return false;seen.add(step.destination);return true;}).map((step,index)=>{const failed=(context.failed||[]).includes(step.destination)||(index===0&&['busy','no-answer','after-hours'].includes(context.scenario));return {...step,attempted:step.attempted||failed,reason:step.reason||(failed?'Failed destination':null)};});
+      const available=result.steps.filter(s=>!s.attempted);return {...result,next:available[0]||null,ringGroup:result.strategy==='ring-all'?available.map(s=>s.destination):[],menuStatus:'group:'+result.strategy};
     },
     status(account){return query('SELECT * FROM reusable_targets WHERE account=? ORDER BY name',account).map(target=>({id:target.id,name:target.name,destination:target.destination,status:target.status,...evaluate(account,target,{})}));},
     read(account){return {
       lists:query('SELECT l.*,COUNT(v.value) AS count FROM reusable_lists l LEFT JOIN reusable_values v ON v.list=l.id WHERE l.account=? GROUP BY l.id ORDER BY l.name',account),
       targets:query('SELECT * FROM reusable_targets WHERE account=? ORDER BY name',account).map(t=>({...t,config:JSON.parse(t.config)})),
-      groups:query('SELECT * FROM target_groups WHERE account=? ORDER BY name',account).map(g=>({...g,config:groupConfig(g.id),sites:query('SELECT site FROM site_target_groups WHERE group_id=?',g.id).map(x=>x.site),members:query('SELECT target FROM target_group_members WHERE group_id=? ORDER BY rowid',g.id).map(x=>x.target)}))
+      groups:query('SELECT * FROM target_groups WHERE account=? ORDER BY name',account).map(g=>({...g,config:groupConfig(g.id),sites:query('SELECT site FROM site_target_groups WHERE group_id=?',g.id).map(x=>x.site),children:query('SELECT child FROM target_group_children WHERE group_id=? ORDER BY rowid',g.id).map(x=>x.child),members:query('SELECT target FROM target_group_members WHERE group_id=? ORDER BY rowid',g.id).map(x=>x.target)}))
     };},
     values(account,id){own('reusable_lists',account,id);return query('SELECT value FROM reusable_values WHERE list=? ORDER BY value',id).map(x=>x.value);},
     write(user,action,data){
@@ -168,23 +174,29 @@ export function routingWorkbench(db,{query,run,transaction,fail,now,routes}) {
         const id=data.id||randomUUID();if(data.id)own('target_groups',account,id);
         const members=parse(data.members);if(!Array.isArray(members)||members.length>100)fail('Use up to 100 group members.');
         for(const member of members)own('reusable_targets',account,member);
+        const children=data.children===undefined?(data.id?query('SELECT child FROM target_group_children WHERE group_id=? ORDER BY rowid',id).map(g=>g.child):[]):parse(data.children);if(!Array.isArray(children)||children.length+members.length>100)fail('Use up to 100 combined targets/groups.');for(const child of children){own('target_groups',account,child);if(child===id)fail('A group cannot contain itself.');}
+        const descendants=(current,path=[])=>{if(current===id||path.includes(current)||path.length>=7)fail('Group hierarchy contains a cycle or exceeds eight levels.');for(const g of query('SELECT child FROM target_group_children WHERE group_id=?',current))descendants(g.child,[...path,current]);};for(const child of children)descendants(child);
+
         const input=data.config?parse(data.config):{strategy:'priority'},strategy=input.strategy||'priority';if(!['priority','round-robin','weighted','ring-all'].includes(strategy))fail('Choose a group strategy.');
-        const weights={};for(const [target,weight] of Object.entries(input.weights||{})){if(!members.includes(target)||!Number.isInteger(weight)||weight<1||weight>100)fail('Use member weights from 1 to 100.');weights[target]=weight;}
+        const weights={};for(const [target,weight] of Object.entries(input.weights||{})){if(![...members,...children].includes(target)||!Number.isInteger(weight)||weight<1||weight>100)fail('Use member weights from 1 to 100.');weights[target]=weight;}
         const config={...validate(account,{allDay:true,timezone:input.timezone,limits:input.limits,countOn:input.countOn}),strategy,weights};
         run('INSERT INTO target_groups VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name',id,account,text(data.name,'group name'));
         run('INSERT INTO target_group_settings VALUES (?,?) ON CONFLICT(group_id) DO UPDATE SET config=excluded.config',id,JSON.stringify(config));
         run('DELETE FROM target_group_members WHERE group_id=?',id);
         for(const member of new Set(members))run('INSERT INTO target_group_members VALUES (?,?)',id,member);
+        run('DELETE FROM target_group_children WHERE group_id=?',id);for(const child of new Set(children))run('INSERT INTO target_group_children VALUES (?,?)',id,child);
+        const checkTree=(root,path=[])=>{if(path.includes(root)||path.length>=8)fail('Group hierarchy contains a cycle or exceeds eight levels.');for(const g of query('SELECT child FROM target_group_children WHERE group_id=?',root))checkTree(g.child,[...path,root]);};for(const group of query('SELECT id FROM target_groups WHERE account=?',account))checkTree(group.id);
         return {id,saved:true};
       });
       if(action==='group-detach'){own('sites',account,data.site);run('DELETE FROM site_target_groups WHERE site=?',data.site);return {saved:true};}
       if(action==='attach')return transaction(()=>{
         own('sites',account,data.site);
+        if(query('SELECT site FROM site_routing_rules WHERE site=?',data.site).length)fail('Detach the routing rule before attaching targets or a group.',409);
         if(!data.group&&query('SELECT site FROM site_target_groups WHERE site=?',data.site).length)fail('Edit or detach the active group before attaching an individual target.',409);
         const targets=data.group?query('SELECT t.* FROM reusable_targets t JOIN target_group_members m ON m.target=t.id WHERE m.group_id=? AND t.account=? ORDER BY t.name',own('target_groups',account,data.group).id,account):[own('reusable_targets',account,data.target)];
         const current=routes.list(account).filter(r=>r.site===data.site);
         const next=[...current];for(const target of targets)if(!next.some(r=>r.destination===target.destination))next.push({label:target.name,destination:target.destination});
-        routes.save(account,data.site,next);if(data.group)run('INSERT INTO site_target_groups VALUES (?,?) ON CONFLICT(site) DO UPDATE SET group_id=excluded.group_id',data.site,data.group);else run('DELETE FROM site_target_groups WHERE site=?',data.site);return {saved:true};
+        routes.save(account,data.site,data.group?next.slice(0,10):next);if(data.group)run('INSERT INTO site_target_groups VALUES (?,?) ON CONFLICT(site) DO UPDATE SET group_id=excluded.group_id',data.site,data.group);else run('DELETE FROM site_target_groups WHERE site=?',data.site);return {saved:true};
       });
       if(action==='evaluate'){
         const target=own('reusable_targets',account,data.target);
@@ -199,7 +211,7 @@ export function routingWorkbench(db,{query,run,transaction,fail,now,routes}) {
       return {...step,target:target.id,targetEvidence:result,attempted:step.attempted||!result.eligible,reason:step.reason||result.reasons.join('; ')||null};
     });},
     snapshot(account,call,destination,decision){
-      if(decision?.group){if(destination)run('INSERT INTO group_call_evidence VALUES (?,?,?)',call,decision.group,now());run('INSERT INTO group_call_details VALUES (?,?,?)',call,JSON.stringify(groupConfig(decision.group)),JSON.stringify({group:decision.group,strategy:decision.strategy,eligibility:decision.groupEvidence,selected:destination,ringGroup:decision.ringGroup}));}
+      if(decision?.group){if(destination){run('INSERT INTO group_call_evidence VALUES (?,?,?)',call,decision.group,now());const path=decision.steps.find(s=>s.destination===destination&&!s.attempted)?.groupPath||[];for(const group of path)if(group!==decision.group)run('INSERT OR IGNORE INTO nested_group_reservations VALUES (?,?,?)',call,group,now());}run('INSERT INTO group_call_details VALUES (?,?,?)',call,JSON.stringify(groupConfig(decision.group)),JSON.stringify({group:decision.group,strategy:decision.strategy,eligibility:decision.groupEvidence,selected:destination,ringGroup:decision.ringGroup,groupPath:decision.steps.find(s=>s.destination===destination&&!s.attempted)?.groupPath||[],hierarchy:decision.steps.map(s=>({target:s.target,groups:s.groupPath,checks:s.groupChecks,attempted:s.attempted,reason:s.reason}))}));}
       const target=query('SELECT id FROM reusable_targets WHERE account=? AND destination=?',account,destination)[0];
       if(target)run('INSERT INTO target_call_evidence VALUES (?,?,?)',call,target.id,now());
     }

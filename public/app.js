@@ -1,3 +1,5 @@
+import {renderBillingSchedules} from './billing-schedules.js';
+import {renderRoutingRules} from './routing-rules.js';
 import { mountConsole, unmountConsole, renderConsole } from './console.js';
 import { renderManagement } from './manage.js';
 import { renderTools } from './tools.js';
@@ -58,6 +60,7 @@ function history(calls, operator) {
         '<li>' + escape(step.label) + ' · ' + escape(step.reason || (step.attempted ? 'Failed' : 'Available')) + '</li>'
       ).join('') + '</ul>' : ''}
       ${operator && call.flow_trace ? '<h3>Flow decision</h3><p>Version '+escape(call.flow_revision)+'  -  '+escape(call.flow_terminal)+'</p><pre>'+escape(JSON.stringify(JSON.parse(call.flow_trace),null,2))+'</pre>' : ''}
+      ${operator && call.rule_decision ? '<h3>Routing rule decision</h3><p>Revision '+escape(call.rule_revision)+'</p><pre>'+escape(JSON.stringify(JSON.parse(call.rule_decision),null,2))+'</pre>' : ''}
       ${operator && call.group_decision ? '<h3>Group decision</h3><pre>'+escape(JSON.stringify(JSON.parse(call.group_decision),null,2))+'</pre>' : ''}
       </details></td></tr>`).join('')}</tbody></table></div>
     ${calls.length ? '' : '<p>No calls yet.</p>'}</section>`;
@@ -277,6 +280,8 @@ async function renderContent() {
   if(await renderDevelopers({request,escape,session}))return;
   if(await renderBranding({request,escape,session}))return;
   if(await renderPhoneApp({request,escape,session}))return;
+  if(await renderBillingSchedules({request,escape,session}))return;
+  if(await renderRoutingRules({request,escape,session}))return;
   if(await renderOperationsPages({request,escape,session,money}))return;
   if(await renderFinancialPages({request,escape,session,money}))return;
   if(await renderReporting({request,escape,session,money}))return;
