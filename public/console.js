@@ -247,7 +247,7 @@ export async function renderConsole({ request, escape: e, money, history, sessio
     const data = await request('communications');
     if (path === '/messages') {
       const carrierStatus=await request('messaging-status');
-      dashboard.innerHTML = title('Messages', carrierStatus.telnyxConfigured?'Telnyx inbound messaging configured. Inbox refreshes every 5 seconds while visible.':'Telnyx inbound messaging is not configured. Stored and simulated messages remain available.') +
+      dashboard.innerHTML = '<nav class="settings-tabs"><a href="/messages">Inbox</a><a href="/messages/outbox">Outbox</a><a href="/messages/media">Attachments</a><a href="/workspace-tools?tab=numbers">Forwarding settings</a></nav>'+title('Messages', carrierStatus.telnyxConfigured?'Telnyx inbound messaging configured. Inbox refreshes every 5 seconds while visible.':'Telnyx inbound messaging is not configured. Stored and simulated messages remain available.') +
         panel('<div class="console-toolbar"><input id="message-search" placeholder="Search texts or phone numbers" aria-label="Search messages">' +
           '<label><input type="checkbox" id="codes"> Codes only</label><button type="button" id="refresh-messages">Refresh</button></div><div id="message-results"></div>');
       const draw = () => {

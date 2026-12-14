@@ -31,13 +31,17 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
   }
   if (provider==='carrier' && credentials.service==='telnyx') {
     at('https://api.telnyx.com');
+    if(payload.type==='carrier.sms'){
+      if(credentials.outboundMessaging!==true||typeof credentials.messagingProfileId!=='string'||credentials.messagingProfileId!==payload.profile||typeof payload.id!=='string'||!/^\+1[2-9]\d{2}[2-9]\d{6}$/.test(payload.from||'')||!/^\+1[2-9]\d{2}[2-9]\d{6}$/.test(payload.to||'')||typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>1600||!['gsm7','ucs2'].includes(payload.encoding)||payload.tag!=='ringonyx_sms_'+payload.id||!Number.isFinite(Date.parse(payload.deadline))||payload.deadline<(context.now||new Date().toISOString())||!context.outboundMessageAllowed?.(payload.id))throw Error('Outbound message is invalid, paused, expired, closed or opted out.');
+      return {url:'https://api.telnyx.com/v2/messages',...json({from:payload.from,to:payload.to,text:payload.text,type:'SMS',encoding:payload.encoding,messaging_profile_id:payload.profile,tags:[payload.tag],use_profile_webhooks:true}),headers:{'Content-Type':'application/json',Authorization:'Bearer '+need('apiKey')},response:'json',result:'telnyx-sms'};
+    }
     if(payload.type==='carrier.voice-command'){
       if(!['answer','transfer','hangup'].includes(payload.command)||typeof payload.control!=='string'||!payload.control||payload.control.length>2048||typeof payload.commandId!=='string'||!payload.commandId||!Number.isFinite(Date.parse(payload.deadline))||Date.parse(payload.deadline)<Date.parse(context.now||new Date().toISOString()))throw Error('Invalid or expired Telnyx voice command.');
       if(context.carrierCommandAllowed&&!context.carrierCommandAllowed(payload.call,payload.command))throw Error('Call no longer permits this command.');
       const body={command_id:payload.commandId};if(payload.command==='transfer'){if(!/^\+1\d{10}$/.test(payload.to||'')||!/^\+1\d{10}$/.test(payload.from||''))throw Error('Telnyx forwarding requires US/Canada phones.');body.to=payload.to;body.from=payload.from;body.client_state=payload.clientState;body.target_leg_client_state=payload.clientState;body.timeout_secs=30;}
       return {url:'https://api.telnyx.com/v2/calls/'+encodeURIComponent(payload.control)+'/actions/'+payload.command,...json(body),headers:{'Content-Type':'application/json',Authorization:'Bearer '+need('apiKey')},response:'empty'};
     }
-    if (payload.type!=='carrier.search') throw Error('Telnyx currently supports inventory search only. Purchase and call execution are not connected.');
+    if (payload.type!=='carrier.search') throw Error('This operation is not supported by the native carrier adapter.');
     if (!['US','CA'].includes(payload.country) || !['local','toll-free'].includes(payload.kind)) throw Error('Invalid Telnyx inventory search.');
     if (payload.area && !/^[2-9]\d{2}$/.test(payload.area)) throw Error('Invalid area code.');
     const url=new URL('https://api.telnyx.com/v2/available_phone_numbers');
@@ -165,6 +169,7 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
 }
 
 export function nativeResult(request, body, payload, credentials) {
+  if(request.result==='telnyx-sms')return {type:'sms',request:payload.id,message:body.data};
   if (request.result==='telnyx-inventory') {
     if (!Array.isArray(body.data) || body.data.length>100) throw Error('Invalid Telnyx inventory response.');
     const cents=value=>{

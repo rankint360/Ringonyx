@@ -1,3 +1,5 @@
+import {messageMedia} from './message-media.mjs';
+import {outboundMessaging} from './outbound-messaging.mjs';
 import {stripePlans} from './stripe-plans.mjs';
 import {numberBilling} from './number-billing.mjs';
 import {portWorkbench} from './port-workbench.mjs';
@@ -122,7 +124,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -413,10 +415,11 @@ const permissions=workspaceRoles(db,{query,run,fail});
 const manager = management(db, { query, run, transaction, required, fail, now });
 const shop = commerce(db, { query, run, transaction, required, whole, fail, now });
 const deliveries = delivery(db, { query, run, transaction, required, fail, now },{onResult(result,account) {
+  if(result.type==='sms')return outboundTexts.accept(account,result.request,result.message);
   const table=result.type==='carrier'?'carrier_requests':result.type==='bid'?'auctions':'intelligence_requests';
   if (!query('SELECT id FROM '+table+' WHERE id=? AND account=?',result.request,account).length) fail('Unknown provider request.',404);
   return result.type==='carrier'?numbers.event(result):result.type==='bid'?bidAuctions.event(result):intelligenceJobs.event(result);
-},carrierCommandAllowed:(account,call,command)=>telnyxCalls.allowed(account,call,command),buyerConnection:(account,id)=>buyerLinks.get(account,id),recording:(account,id)=>life.recording(account,id),phoneSubscription:(account,id)=>phoneJobs.subscription(account,id),expirePush:(account,id)=>phoneJobs.expire(account,id),emailBrand:account=>brandJobs.public(account)});
+},outboundMessageAllowed:(account,id)=>outboundTexts.allowed(account,id),beforeOutboundDispatch:(account,id)=>outboundTexts.beforeDispatch(account,id),outboundFailure:(account,id,status)=>outboundTexts.failure(account,id,status),carrierCommandAllowed:(account,call,command)=>telnyxCalls.allowed(account,call,command),buyerConnection:(account,id)=>buyerLinks.get(account,id),recording:(account,id)=>life.recording(account,id),phoneSubscription:(account,id)=>phoneJobs.subscription(account,id),expirePush:(account,id)=>phoneJobs.expire(account,id),emailBrand:account=>brandJobs.public(account)});
 const spikeJobs=callProtection(db,{query,run,fail,now});
 const brandJobs=branding(db,{query,run,transaction,required,fail,now},{reservedHosts:[adminHost,process.env.RINGONYX_PUBLIC_HOST,process.env.RINGONYX_APP_HOST].filter(Boolean)});
 const phoneJobs=phoneApp(db,{query,run,transaction,required,fail,now,deliveries});
@@ -448,10 +451,12 @@ const migrations=migrationWorkbench(db,{query,run,transaction,fail,now,write,wor
 const auditStore=auditLog(db,{query,run,fail,now});
 const buyerLinks=buyerConnections(db,{query,run,fail,now});
 const reportPages=reportPaging(db,{query,fail,localSQL:routes.calls});
-const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account)});
+const mediaFiles=messageMedia(db,{query,run,transaction,fail,now});
+const outboundTexts=outboundMessaging(db,{query,run,transaction,fail,now,shop,deliveries,configuration:account=>deliveries.telnyxOutbound(account)});
+const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account),onInbound:id=>outboundTexts.inbound(id),onMedia:(id,account,media)=>mediaFiles.register(id,account,media)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
-  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();screeningJobs.expire();
+  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();screeningJobs.expire();outboundTexts.expire();mediaFiles.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);numberFees.run(account.id);
     bidAuctions.expire(account.id);
@@ -471,7 +476,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
-      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();screeningJobs.expire();
+      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();screeningJobs.expire();outboundTexts.expire();mediaFiles.expire();
       try { telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
@@ -586,6 +591,10 @@ const assets = {
   '/calls': ['index.html', 'text/html'],
   '/numbers': ['index.html', 'text/html'],
   '/dialer': ['index.html', 'text/html'],
+  '/messages/media':['index.html','text/html'],
+  '/message-media.js':['message-media.js','text/javascript'],
+  '/messages/outbox':['index.html','text/html'],
+  '/outbound-messaging.js':['outbound-messaging.js','text/javascript'],
   '/messages': ['index.html', 'text/html'],
   '/reports': ['index.html', 'text/html'],
   '/console.js': ['console.js', 'text/javascript'],
@@ -705,7 +714,7 @@ const server = createServer(async (req, res) => {
     if (await handleVoice(req, res, pathname)) return;
     if(pathname==='/webhooks/stripe'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);const raw=await readBody(req,250000),wallet=stripeMoney.receive(raw,req.headers['stripe-signature']),plans=planPayments.receive(raw,req.headers['stripe-signature']);return json({received:true,wallet,plans});}
     if(pathname==='/webhooks/telnyx/voice'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);return json(telnyxCalls.receive(await readBody(req,100000),req.headers));}
-    if(pathname==='/webhooks/telnyx/messages'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);return json(telnyxMessages.receive(await readBody(req,100000),req.headers));}
+    if(pathname==='/webhooks/telnyx/messages'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);const raw=await readBody(req,100000);let type;try{type=JSON.parse(raw)?.data?.event_type;}catch{fail('Invalid JSON.');}return json(type==='message.received'?telnyxMessages.receive(raw,req.headers):outboundTexts.receive(raw,req.headers));}
     if (['POST','PUT','PATCH','DELETE'].includes(req.method) && req.headers.origin) {
       const expectedOrigin = (production ? 'https://' : 'http://') + req.headers.host;
       if (req.headers.origin !== expectedOrigin) fail('Request origin does not match this site.', 403);
@@ -884,6 +893,10 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&pathname.startsWith('/api/migration/')){const action=pathname.slice('/api/migration/'.length),data=await body(req,2100000);if(user.role!=='owner')fail('Settings access required.',403);const result=action==='inspect'?migrations.inspect(data):action==='preview'?migrations.preview(user,data):action==='commit'?migrations.commit(user,data.id):action==='discover'?await migrations.discover(user,data):fail('Unknown migration operation.',404);ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/buyer-connections'){if(user.role!=='owner')fail('Settings access required.',403);return json(buyerLinks.read(user.account));}
     if(req.method==='POST'&&pathname==='/api/buyer-connections'){const result=buyerLinks.save(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/messaging/media')return json(mediaFiles.read(user.account));
+    if(req.method==='GET'&&pathname==='/api/messaging/media-file')return json(mediaFiles.file(user.account,new URL(req.url,'http://localhost').searchParams.get('id')));
+    if(req.method==='GET'&&pathname==='/api/messaging/outbound')return json(outboundTexts.read(user.account));
+    if(req.method==='POST'&&pathname.startsWith('/api/messaging/')){const action=pathname.slice('/api/messaging/'.length),data=await body(req);let result;if(action==='quote')result=outboundTexts.quote(user,data);else if(action==='send')result=outboundTexts.queue(user,data);else if(action==='cancel')result=outboundTexts.cancel(user,data);else if(action==='reconcile')result=await outboundTexts.reconcile(user,data);else if(action==='retry-forward')result=outboundTexts.retryForward(user,data);else if(action==='media-fetch')result=await mediaFiles.retrieve(user,data);else if(action==='media-retention')result=mediaFiles.retention(user,data);else fail('Unknown messaging operation.',404);ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/messaging-status')return json({telnyxConfigured:Boolean(deliveries.telnyxInbound(user.account)),received:query('SELECT COUNT(*) AS count FROM telnyx_message_receipts WHERE account=?',user.account)[0].count});
     if(req.method==='GET'&&pathname==='/api/customer-schedules')return json(scheduleJobs.read(user.account));
     if(req.method==='POST'&&pathname==='/api/customer-schedules'){const result=scheduleJobs.save(user,await body(req));ops.audit(user,pathname);return json(result);}

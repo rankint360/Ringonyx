@@ -1,3 +1,5 @@
+import {renderMessageMedia} from './message-media.js';
+import {renderOutboundMessaging} from './outbound-messaging.js';
 import {renderPlanCheckout} from './plan-checkout.js';
 import {renderPortWorkbench} from './port-workbench.js';
 import {renderNativeNumbers} from './native-numbers.js';
@@ -302,6 +304,8 @@ async function renderContent() {
   if (await renderConsole({ request, escape, money, history, session })) return;
   if (await renderWorkbench({request,escape,session,form,field,select}))return;
   if(await renderIntegrationWorkbench({request,escape,session,form,field}))return;
+  if(await renderMessageMedia({request,escape,session}))return;
+  if(await renderOutboundMessaging({request,escape,session,money}))return;
   if(await renderPlanCheckout({request,escape,session,money}))return;
   if(await renderPortWorkbench({request,escape,session}))return;
   if(await renderNativeNumbers({request,escape,session}))return;
