@@ -1,3 +1,4 @@
+import {renderWalletCheckout} from './wallet-checkout.js';
 import {renderTelephony} from './telephony.js';
 import {renderCustomerNotifications} from './customer-notifications.js';
 import {renderMigration} from './migration.js';
@@ -284,6 +285,7 @@ async function renderContent() {
   if(await renderDevelopers({request,escape,session}))return;
   if(await renderBranding({request,escape,session}))return;
   if(await renderPhoneApp({request,escape,session}))return;
+  if(await renderWalletCheckout({request,escape,session,money}))return;
   if(await renderTelephony({request,escape,session}))return;
   if(await renderCustomerNotifications({request,escape,session}))return;
   if(await renderMigration({request,escape,session}))return;
@@ -329,6 +331,8 @@ async function renderContent() {
         '<label>Secret (blank retains existing)<input name="secret" type="password" autocomplete="new-password"></label>'+
         '<label>Enabled<select name="enabled"><option value="false">Off</option><option value="true">On</option></select></label>',
         'Save connection')+
+      form('Stripe wallet refund','admin',action('stripe-refund')+select('request','Paid deposit',data.stripe.checkouts.filter(c=>c.amount>c.refunded), 'request','request')+field('cents','Refund amount in cents','type="number" min="1" required')+field('reference','Unique refund reference')+'<p>Platform administrator only. This requests a provider refund; wallet accounting changes only after signed provider confirmation. Platform Stripe checkout '+(data.stripe.configured?'configured':'not configured')+'.</p>','Request Stripe refund')+
+      '<section><h2>Stripe reconciliation notices</h2>'+data.stripe.issues.map(i=>'<p>'+escape(i.account||'Unknown workspace')+' — '+escape(i.reason)+'</p>').join('')+'</section>'+
       '<section><h2>Server configuration readiness</h2><p>Vault '+(data.configuration.vault?'configured':'missing')+
       ' · Delivery '+(data.configuration.delivery?'enabled':'disabled')+
       ' · Payment events '+(data.configuration.paymentEvents?'configured':'missing')+'</p></section></div>';

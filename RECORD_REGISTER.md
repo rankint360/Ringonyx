@@ -135,3 +135,10 @@ For subsequent sessions, append the date, STATUS.md step numbers, change, and ve
 
 
 | 2026-12-14 | Application parity continuation | Audit cursor/time-zone/retention controls; buyer bid connection UI; custom pixel keys; mapped object migration; customer notices; session activity; signed basic Telnyx voice command/settlement pipeline. | All 37 tests passed after the session-metadata follow-up. Local browser checked new pages with fictional data. No source mutations/spend, provider requests or production configuration. Full parity remains open. |
+
+
+## Stripe wallet application continuation — 2026-12-14
+
+Built platform-controlled hosted wallet checkout, owner payment status page, signed raw-body webhook intake, exact amount/currency/mode/workspace matching, idempotent crediting, platform-admin refund requests and cumulative signed refund reconciliation. Duplicate and reordered events do not double-credit or double-debit. Refunds arriving before payment completion are retained for up to 30 days and reconciled atomically. Other-provider settlements are flagged for review without crediting twice; refunding an uncredited extra Stripe payment does not debit the wallet.
+
+All 38 automated tests passed with mocked provider requests and signed local fixtures. The local payments page was inspected with Stripe unconfigured. No checkout, refund, production configuration, live verification or CallVane spending occurred. Configuration remains deferred; see STRIPE_WALLET.md. Full parity remains incomplete: customer merchant collections/Connect, subscriptions, automated payouts, advanced carrier/media execution and other items above still require application work.

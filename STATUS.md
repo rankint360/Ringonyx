@@ -128,3 +128,10 @@ Local follow-up includes single-use renter invitations and sign-in, guided setup
 Added a dedicated renter-call record with qualification explanation and exact invoice-line navigation, a workspace activity timeline, and saved buyer exclusions and ranking evidence with configurable predictive trials. Earlier call completions and settlements lack event timestamps, and earlier routing audits retain their original evidence.
 
 Render staging preparation adds configurable `RINGONYX_HOST`. Set it to `0.0.0.0` on Render. Hosted deployment and acceptance are pending.
+
+
+## Stripe wallet application continuation — 2026-12-14
+
+Built platform-controlled hosted wallet checkout, owner payment status page, signed raw-body webhook intake, exact amount/currency/mode/workspace matching, idempotent crediting, platform-admin refund requests and cumulative signed refund reconciliation. Duplicate and reordered events do not double-credit or double-debit. Refunds arriving before payment completion are retained for up to 30 days and reconciled atomically. Other-provider settlements are flagged for review without crediting twice; refunding an uncredited extra Stripe payment does not debit the wallet.
+
+All 38 automated tests passed with mocked provider requests and signed local fixtures. The local payments page was inspected with Stripe unconfigured. No checkout, refund, production configuration, live verification or CallVane spending occurred. Configuration remains deferred; see STRIPE_WALLET.md. Full parity remains incomplete: customer merchant collections/Connect, subscriptions, automated payouts, advanced carrier/media execution and other items above still require application work.

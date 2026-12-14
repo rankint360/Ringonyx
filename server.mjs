@@ -1,3 +1,4 @@
+import {stripeWallet} from './stripe-wallet.mjs';
 import {telnyxVoice} from './telnyx-voice.mjs';
 import {customerNotifications} from './customer-notifications.mjs';
 import {migrationWorkbench} from './migration-workbench.mjs';
@@ -116,7 +117,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -431,6 +432,7 @@ const intelligenceJobs=intelligence(db,{query,run,transaction,required,whole,fai
 const financeJobs=financeWorkbench(db,{query,run,transaction,required,fail,now,invoices,exchange,life});
 const applicationJobs=application(db,{query,run,transaction,required,whole,phone,fail,now,write,shop,exchange,invoices,workbench,comms});
 const bidAuctions=auctions(db,{query,run,transaction,required,whole,fail,now,deliveries,exchange});
+const stripeMoney=stripeWallet(db,{query,run,transaction,fail,now,shop,options:{enabled:process.env.RINGONYX_STRIPE_ENABLED,apiKey:process.env.RINGONYX_STRIPE_SECRET_KEY,webhookSecret:process.env.RINGONYX_STRIPE_WEBHOOK_SECRET,origin:process.env.RINGONYX_APP_ORIGIN||'https://app.ringonyx.com',live:process.env.RINGONYX_STRIPE_LIVE==='true'}});
 const telnyxCalls=telnyxVoice(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxVoice(account),prepare:prepareTelnyx,complete,deliveries});
 const customerAlerts=customerNotifications(db,{query,run,transaction,fail,now,deliveries,invoices,exchange});
 const migrations=migrationWorkbench(db,{query,run,transaction,fail,now,write,workbench,exchange,routing:routingPlans,shop,options:{enabled:process.env.RINGONYX_MIGRATION_READ_ENABLED,hosts:process.env.RINGONYX_DELIVERY_HOSTS}});
@@ -439,7 +441,7 @@ const buyerLinks=buyerConnections(db,{query,run,fail,now});
 const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
-  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();
+  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);
     bidAuctions.expire(account.id);
@@ -459,7 +461,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
-      historyImports.expire();auditStore.expire();migrations.expire();access.expire();
+      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();
       try { telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
@@ -546,6 +548,8 @@ const assets = {
   '/websites': ['index.html', 'text/html'],
   '/renters': ['index.html', 'text/html'],
   '/buyers': ['index.html', 'text/html'],
+  '/payments':['index.html','text/html'],
+  '/wallet-checkout.js':['wallet-checkout.js','text/javascript'],
   '/settings/telephony':['index.html','text/html'],
   '/telephony.js':['telephony.js','text/javascript'],
   '/customers/notifications':['index.html','text/html'],
@@ -682,6 +686,7 @@ const server = createServer(async (req, res) => {
       fail('Inbound voice is paused.', 503);
     }
     if (await handleVoice(req, res, pathname)) return;
+    if(pathname==='/webhooks/stripe'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);return json(stripeMoney.receive(await readBody(req,250000),req.headers['stripe-signature']));}
     if(pathname==='/webhooks/telnyx/voice'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);return json(telnyxCalls.receive(await readBody(req,100000),req.headers));}
     if(pathname==='/webhooks/telnyx/messages'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);return json(telnyxMessages.receive(await readBody(req,100000),req.headers));}
     if (['POST','PUT','PATCH','DELETE'].includes(req.method) && req.headers.origin) {
@@ -757,6 +762,7 @@ const server = createServer(async (req, res) => {
     if (pathname === '/api/admin') {
       if (!isAdmin(user)) fail('Platform administrator access required.', 403);
       if (req.method === 'GET') return json({
+        stripe:stripeMoney.platform(),
         providers:deliveries.providers,
         connections:query('SELECT account,provider,endpoint,enabled,secret IS NOT NULL AS hasSecret,updated FROM integration_connections ORDER BY account,provider'),
         configuration:{
@@ -775,6 +781,7 @@ const server = createServer(async (req, res) => {
       });
       if (req.method !== 'POST') fail('Method not allowed.', 405);
       const data = await body(req);
+      if(data.action==='stripe-refund'){const result=await stripeMoney.refund({...data,cents:whole(data.cents,100000000)});ops.audit(user,'platform/stripe-refund');return json(result);}
       return json(transaction(() => {
         if (data.action === 'integration') {
           const account=required(data.account,'workspace');
@@ -842,6 +849,8 @@ const server = createServer(async (req, res) => {
         revisions:routingPlans.revisions(user.account),numbers:numbers.read(user.account),intelligence:intelligenceJobs.read(user.account),
         auctions:bidAuctions.read(user.account) });
     }
+    if(req.method==='GET'&&pathname==='/api/wallet-checkout'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);return json({...stripeMoney.read(user.account),requests:shop.read(user.account).requests,wallet:shop.balance(user.account)});}
+    if(req.method==='POST'&&pathname==='/api/wallet-checkout/create'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await stripeMoney.checkout(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/voice/telnyx')return json(telnyxCalls.read(user.account));
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-bind'){const result=telnyxCalls.bind(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-reconcile'){if(user.role!=='owner')fail('Settings access required.',403);return json(telnyxCalls.settle(user.account));}

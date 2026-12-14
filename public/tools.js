@@ -82,7 +82,7 @@ export async function renderTools({request,escape:e,money,session,form,field,sel
         (plan.partners===null?'Unlimited customers':plan.partners+' customer')+'</p>'+
         (owner&&id!=='free'?form('Start trial','workspace-tools/commerce/trial','<input type="hidden" name="plan" value="'+id+'">','Start 14-day trial'):'')
       )).join('')+'</div>'+
-      panel('Workspace wallet','<strong class="metric">'+money(shop.wallet.available)+'</strong><p>Reserved '+money(shop.wallet.reserved)+
+      panel('Workspace wallet','<a href="/payments">Secure wallet checkout</a><strong class="metric">'+money(shop.wallet.available)+'</strong><p>Reserved '+money(shop.wallet.reserved)+
         ' · Total '+money(shop.wallet.total)+'</p><p>Payment requests remain awaiting-provider until a trusted payment event settles them.</p>')+
       (owner?'<div class="grid">'+
         form('Request wallet top-up','workspace-tools/commerce/topup',number('cents','Amount in cents',1000)+field('reference','Deposit reference'),'Create payment request')+
