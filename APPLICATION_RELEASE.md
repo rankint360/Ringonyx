@@ -160,3 +160,14 @@ All 51 tests passed. The expanded reporting test traverses 1,051 calls and 1,051
 Added authenticated streaming export for every activity entry matching person, operation, activity type and saved-time-zone date filters. The existing current-page export remains available. Report and audit downloads now share one incremental CSV writer with leading-whitespace formula escaping, correct quoted multiline cells, backpressure and disconnect cleanup. No retention policy or production setting changed.
 
 All 52 automated tests passed. Extended audit tests cover complete filtered export and foreign-workspace exclusion; the stream test checks drain handling, formula/quote escaping, listener cleanup and iterator finalization after disconnect. No external requests, live verification or CallVane spending occurred. Full parity remains incomplete.
+
+
+## Carrier port-in submission and fee settlement — 2026-12-14
+
+Added an owner-only carrier confirmation step with exact typed number, authority acknowledgement and immutable explicit port-fee quote. A fresh exact-order GET must show a draft with requirements met before the wallet reservation and durable submission intent are saved. The native confirm POST is never automatically repeated after interruption; known-order GET reconciliation recovers progress. Definitive 400/401/403/404/422 rejection releases the reservation. Unknown/exception/pending submissions retain it. Only a canonical reconciled ported state captures the agreed fee once; reconciled cancellation releases it. Unexpected completion after a released reservation goes to review and does not silently charge again.
+
+The deferred native connection additionally needs an explicit integer `portingFeeCents` (0–1,000,000). No default retail port price is invented. Existing porting opt-in, global dispatch and exact Telnyx host controls remain required. The case displays pricing, submission state and reconciliation controls. This does not activate routing or enrol the incoming number for monthly billing; final carrier number ownership/enrolment and native port-out still require application work. Port notifications remain informational until canonical GET reconciliation. No production configuration, carrier request, transfer, wallet transaction or CallVane spending occurred.
+
+All 54 automated tests passed with fictional wallets and mocked confirmation/reconciliation, including durable pre-request reservation, no repeated interrupted POST, exact fee/authority/role validation, once-only capture, cancellation and late-completion review. Porting async button error recovery was also corrected and syntax checked. Configuration and live verification remain deferred. Full parity remains incomplete.
+
+Confirmation API reference: https://developers.telnyx.com/api-reference/porting-orders/submit-a-porting-order .

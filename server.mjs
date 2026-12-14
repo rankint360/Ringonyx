@@ -1,3 +1,4 @@
+import {portSubmission} from './port-submission.mjs';
 import {streamCSV} from './csv-stream.mjs';
 import {portEligibility} from './port-eligibility.mjs';
 import {messageMedia} from './message-media.mjs';
@@ -439,7 +440,9 @@ const life = lifecycle(db, { query, run, transaction, required, whole, fail, now
 const numbers = numberWorkflows(db,{query,run,transaction,required,whole,fail,now,shop,deliveries,addSite,
   enable:(site,source)=>enableNumber(db,site,source)});
 const portCases=portWorkbench(db,{query,run,transaction,fail,now});
-const portChecks=portEligibility(db,{query,run,fail,now,configuration:account=>deliveries.telnyxPorting(account)});
+let portSubmit;
+const portChecks=portEligibility(db,{query,run,fail,now,configuration:account=>deliveries.telnyxPorting(account),options:{onStatus:(account,id,status)=>portSubmit?.settle(account,id,status)}});
+portSubmit=portSubmission(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxPorting(account),ports:portChecks,shop});
 const numberFees=numberBilling(db,{query,run,transaction,fail,now,shop});
 const nativeNumbers=telnyxNumbers(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxNumbers(account),numbers,options:{onPurchase:(account,site,monthly)=>numberFees.enroll(account,site,monthly),onRelease:(account,site)=>numberFees.end(account,site)}});
 const intelligenceJobs=intelligence(db,{query,run,transaction,required,whole,fail,now,deliveries,shop,invoices,life});
@@ -883,6 +886,8 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/wallet-checkout'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);return json({...stripeMoney.read(user.account),requests:shop.read(user.account).requests,wallet:shop.balance(user.account)});}
     if(req.method==='POST'&&pathname==='/api/wallet-checkout/create'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await stripeMoney.checkout(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-hangup'){const result=telnyxCalls.hangup(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(pathname==='/api/ports/submission'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);if(req.method==='GET')return json(portSubmit.read(user,new URL(req.url,'http://localhost').searchParams.get('id')));if(req.method==='POST'){const result=await portSubmit.submit(user,await body(req));ops.audit(user,pathname);return json(result);}}
+    if(req.method==='POST'&&pathname==='/api/ports/submission-reconcile'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await portSubmit.reconcile(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/ports/track'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=portChecks.track(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&['/api/ports/native-upload','/api/ports/document-reconcile','/api/ports/link-documents','/api/ports/native-fulfil'].includes(pathname)){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const action=pathname.split('/').pop(),method={'native-upload':'upload','document-reconcile':'documentReconcile','link-documents':'linkDocuments','native-fulfil':'fulfil'}[action],result=await portChecks[method](user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&['/api/ports/native-draft','/api/ports/native-reconcile'].includes(pathname)){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const payload=await body(req),result=await(pathname.endsWith('native-draft')?portChecks.draft(user,payload):portChecks.reconcile(user,payload));ops.audit(user,pathname);return json(result);}
