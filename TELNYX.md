@@ -38,3 +38,6 @@ Protocol references checked:
 - https://developers.telnyx.com/api-reference/call-commands/answer-call
 - https://developers.telnyx.com/api-reference/call-commands/transfer-call
 - https://support.telnyx.com/en/articles/4334722-how-to-leverage-webhooks
+
+
+2026-12-14: `/live` supports native hang-up requests through `/api/voice/telnyx-hangup` for staff with call controls. Requests cancel queued answer/transfer jobs and fence new dialing. Stable command identities prevent repeated stop requests from queuing duplicates. Carrier callbacks alone finalize calls and billing; queued status is not proof of termination. No live command was sent.

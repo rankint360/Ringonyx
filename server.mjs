@@ -1,3 +1,4 @@
+import {reportPaging} from './report-paging.mjs';
 import {stripeWallet} from './stripe-wallet.mjs';
 import {telnyxVoice} from './telnyx-voice.mjs';
 import {customerNotifications} from './customer-notifications.mjs';
@@ -117,7 +118,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -438,10 +439,11 @@ const customerAlerts=customerNotifications(db,{query,run,transaction,fail,now,de
 const migrations=migrationWorkbench(db,{query,run,transaction,fail,now,write,workbench,exchange,routing:routingPlans,shop,options:{enabled:process.env.RINGONYX_MIGRATION_READ_ENABLED,hosts:process.env.RINGONYX_DELIVERY_HOSTS}});
 const auditStore=auditLog(db,{query,run,fail,now});
 const buyerLinks=buyerConnections(db,{query,run,fail,now});
+const reportPages=reportPaging(db,{query,fail,localSQL:routes.calls});
 const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
-  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();
+  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();screeningJobs.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);
     bidAuctions.expire(account.id);
@@ -461,7 +463,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
-      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();
+      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();screeningJobs.expire();
       try { telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
@@ -504,6 +506,7 @@ const assets = {
   '/application.js':['application.js','text/javascript'],
   '/reporting.js':['reporting.js','text/javascript'],
   '/reporting-model.js':['reporting-model.js','text/javascript'],
+  '/report-charts.js':['report-charts.js','text/javascript'],
   '/role-model.js':['role-model.js','text/javascript'],
   '/financial-pages.js':['financial-pages.js','text/javascript'],
   '/rtb':['index.html','text/html'],
@@ -851,6 +854,7 @@ const server = createServer(async (req, res) => {
     }
     if(req.method==='GET'&&pathname==='/api/wallet-checkout'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);return json({...stripeMoney.read(user.account),requests:shop.read(user.account).requests,wallet:shop.balance(user.account)});}
     if(req.method==='POST'&&pathname==='/api/wallet-checkout/create'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await stripeMoney.checkout(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='POST'&&pathname==='/api/voice/telnyx-hangup'){const result=telnyxCalls.hangup(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/voice/telnyx')return json(telnyxCalls.read(user.account));
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-bind'){const result=telnyxCalls.bind(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-reconcile'){if(user.role!=='owner')fail('Settings access required.',403);return json(telnyxCalls.settle(user.account));}
@@ -872,6 +876,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&pathname.startsWith('/api/finance-workbench/')){const result=financeJobs.write(user,pathname.slice('/api/finance-workbench/'.length),await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/number-overview')return json(query(`SELECT s.*,COALESCE(m.quarantined,0) AS quarantined,COALESCE(m.monthly_cents,0) AS monthly_cents,r.name AS renter_name,COALESCE((SELECT b.name FROM setup_projects p JOIN buyers b ON b.id=p.party WHERE p.site=s.id AND p.kind='buyer' ORDER BY p.created DESC LIMIT 1),'') AS buyer_name,(SELECT group_concat(label,', ') FROM site_routes WHERE site=s.id) AS phones,(SELECT MAX(created) FROM calls WHERE site=s.id) AS last_call,(SELECT COUNT(*) FROM calls WHERE site=s.id AND created>=?) AS recent_calls,(SELECT COUNT(*) FROM inbound_messages WHERE site=s.id) AS texts,(SELECT g.name FROM site_target_groups l JOIN target_groups g ON g.id=l.group_id WHERE l.site=s.id) AS target_group,(SELECT r.name FROM site_routing_rules b JOIN routing_rules r ON r.id=b.rule WHERE b.site=s.id) AS routing_rule,(SELECT f.name FROM site_flows l JOIN call_flows f ON f.id=l.flow WHERE l.site=s.id) AS flow FROM sites s LEFT JOIN number_management m ON m.site=s.id LEFT JOIN assignments a ON a.site=s.id AND a.ended IS NULL LEFT JOIN renters r ON r.id=a.renter WHERE s.account=? ORDER BY s.name`,new Date(Date.now()-30*86400000).toISOString(),user.account));
     if(req.method==='GET'&&pathname==='/api/rtb-metrics')return json({requests:query('SELECT kind,day,count FROM network_request_metrics WHERE account=? ORDER BY day DESC',user.account),auctions:bidAuctions.read(user.account),targets:query(`SELECT t.auction,t.buyer,b.name,r.cents,r.timely,j.state,j.error FROM auction_targets t JOIN auctions a ON a.id=t.auction JOIN buyers b ON b.id=t.buyer LEFT JOIN auction_bids r ON r.auction=t.auction AND r.buyer=t.buyer LEFT JOIN delivery_jobs j ON j.reference=t.auction || ':' || t.buyer AND j.provider='bidding' AND j.account=a.account WHERE a.account=? ORDER BY a.created DESC LIMIT 5000`,user.account)});
+    if(req.method==='GET'&&pathname==='/api/reporting/calls')return json(reportPages.read(user.account,new URL(req.url,'http://localhost').searchParams));
     if(req.method==='GET'&&pathname==='/api/reporting')return json({calls:query(routes.calls+' WHERE s.account=? ORDER BY c.created DESC',user.account),network:exchange.list(user.account,'viewer').calls,costs:query('SELECT created,cents,kind FROM usage_events WHERE account=?',user.account)});
     if(req.method==='POST'&&pathname==='/api/tracking-pixels/tag'){const result=pixels.registerTag(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/audit')return json(auditStore.read(user.account,new URL(req.url,'http://localhost').searchParams));

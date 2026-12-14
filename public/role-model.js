@@ -7,6 +7,8 @@ export function capability(path,detail={}){
  if(path==='management/transfer')return 'ownership';
  if(path==='wallet-checkout/create'||path.startsWith('workspace-tools/commerce/'))return 'commerce';
  if(/^operations\/(key|revoke|signing-key|webhook-preview)$/.test(path))return 'developers';
+ if(path==='voice/telnyx-hangup')return 'calls';
+ if(path==='screening/retention')return 'settings';
  if(path==='voice/telnyx-bind'||path==='voice/telnyx-reconcile'||path.startsWith('migration/')||path==='audit-retention'||path==='buyer-connections'||path==='call-protection'||path==='operations/brand'||path==='management/business'||path.startsWith('workspace-tools/delivery/')||path.startsWith('tracking-pixels')||path.startsWith('branding/'))return 'settings';
  if(path==='customer-notifications'||path==='customer-notifications/run'||path==='customer-schedules'||path==='customer-schedules/run')return 'finance';
  if(path.startsWith('finance-workbench/'))return 'finance';

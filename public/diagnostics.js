@@ -1,8 +1,10 @@
 import {businessDay} from './dates.js';
-export async function renderDiagnostics({request,escape:e}){
+export async function renderDiagnostics({request,escape:e,session}){
   const path=location.pathname;
   if(!['/live','/reports/dial-insights','/reports/number-pools','/insights'].includes(path))return false;
   const root=document.getElementById('dashboard'),settings=await request('management'),timezone=settings.business.timezone;
+  let native=path==='/live'?await request('voice/telnyx'):null;
+  const canControl=session?.capabilities?session.capabilities.includes('calls'):['owner','operator'].includes(session?.role);
   let [data,calls]=await Promise.all([request('diagnostics'),request('calls')]);
   const table=(headers,rows,empty)=>'<div class="console-table"><table><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(value=>'<td>'+value+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!rows.length?'<div class="console-empty">'+empty+'</div>':'')+'</div>';
   const reports='<nav class="settings-tabs"><a href="/reports">Reporting</a><a href="/reports/dial-insights">Dial insights</a><a href="/reports/number-pools">Number pools</a><a href="/insights">AI insights</a></nav>';
@@ -16,7 +18,8 @@ export async function renderDiagnostics({request,escape:e}){
     const filtered=path==='/live'?calls:calls.filter(c=>{const day=businessDay(c.created,timezone);return (!from||day>=from)&&(!to||day<=to);});
     if(path==='/live'){
       const pending=filtered.filter(c=>c.outcome==='pending');exportRows=pending;
-      result.innerHTML='<section><h3>'+pending.length+' calls in progress</h3>'+table(['Caller','Tracking site','Started','Action'],pending.map(c=>[e(c.caller_number||'Unknown'),e(c.site_name),e(new Date(c.created).toLocaleString()),'<a href="/call?id='+e(c.id)+'">Call details</a>']),'No calls right now.')+'</section><section><h3>Targets right now</h3>'+table(['Target','Status / eligibility','In progress','Limits'],[...data.targets].sort((a,b)=>Number(a.eligible)-Number(b.eligible)).map(t=>[e(t.name),e(t.reasons.join(' · ')||'Available for an unfiltered caller'),t.counts.concurrency,'<details><summary>Usage</summary><pre>'+e(JSON.stringify(t.counts,null,2))+'</pre></details>']),'No reusable targets yet.')+'</section>';
+      result.innerHTML='<section><h3>'+pending.length+' calls in progress</h3>'+table(['Caller','Tracking site','Started','Action'],pending.map(c=>[e(c.caller_number||'Unknown'),e(c.site_name),e(new Date(c.created).toLocaleString()),'<a href="/call?id='+e(c.id)+'">Call details</a>'+(()=>{const row=native?.active.find(n=>n.call===c.id);return row&&!row.ended&&!row.settled&&canControl?(row.hangup_state?' · Hang-up '+e(row.hangup_state):native.configured?' <button type="button" data-native-hangup="'+e(c.id)+'">Request hang-up</button>':' · Carrier paused'):'';})()]),'No calls right now.')+'</section><section><h3>Targets right now</h3>'+table(['Target','Status / eligibility','In progress','Limits'],[...data.targets].sort((a,b)=>Number(a.eligible)-Number(b.eligible)).map(t=>[e(t.name),e(t.reasons.join(' · ')||'Available for an unfiltered caller'),t.counts.concurrency,'<details><summary>Usage</summary><pre>'+e(JSON.stringify(t.counts,null,2))+'</pre></details>']),'No reusable targets yet.')+'</section>';
+      for(const button of result.querySelectorAll('[data-native-hangup]'))button.onclick=async()=>{button.disabled=true;try{await request('voice/telnyx-hangup',{call:button.dataset.nativeHangup});native=await request('voice/telnyx');draw();document.getElementById('status').textContent='Hang-up requested. Waiting for signed carrier completion.';}catch(error){document.getElementById('status').textContent=error.message;button.disabled=false;}};
     }else if(path==='/reports/dial-insights'){
       const ids=new Set(filtered.map(c=>c.id)),groups=new Map();
       for(const call of data.attempts.filter(c=>ids.has(c.id))){
@@ -46,7 +49,7 @@ export async function renderDiagnostics({request,escape:e}){
   draw();for(const id of ['diagnostic-from','diagnostic-through'])document.getElementById(id)?.addEventListener('change',draw);
   document.getElementById('diagnostic-csv')?.addEventListener('click',()=>{const keys=Object.keys(exportRows[0]||{}),cell=v=>'"'+String(v??'').replaceAll('"','""').replace(/^([=+@-])/,'\'$1')+'"',text=[keys,...exportRows.map(r=>keys.map(k=>r[k]))].map(row=>row.map(cell).join(',')).join('\r\n'),url=URL.createObjectURL(new Blob([text],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='ringonyx-diagnostics.csv';a.click();URL.revokeObjectURL(url);});
   if(path==='/live'){
-    const timer=setInterval(async()=>{if(document.hidden||!document.getElementById('diagnostic-results'))return;try{[data,calls]=await Promise.all([request('diagnostics'),request('calls')]);draw();}catch(error){document.getElementById('status').textContent=error.message;}},15000);
+    const timer=setInterval(async()=>{if(document.hidden||!document.getElementById('diagnostic-results'))return;try{native=await request('voice/telnyx');[data,calls]=await Promise.all([request('diagnostics'),request('calls')]);draw();}catch(error){document.getElementById('status').textContent=error.message;}},15000);
     window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});
   }
   return true;

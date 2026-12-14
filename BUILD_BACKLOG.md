@@ -67,3 +67,14 @@ Provider credentials, configuration, DNS changes, provider activation, automated
 Built platform-controlled hosted wallet checkout, owner payment status page, signed raw-body webhook intake, exact amount/currency/mode/workspace matching, idempotent crediting, platform-admin refund requests and cumulative signed refund reconciliation. Duplicate and reordered events do not double-credit or double-debit. Refunds arriving before payment completion are retained for up to 30 days and reconciled atomically. Other-provider settlements are flagged for review without crediting twice; refunding an uncredited extra Stripe payment does not debit the wallet.
 
 All 38 automated tests passed with mocked provider requests and signed local fixtures. The local payments page was inspected with Stripe unconfigured. No checkout, refund, production configuration, live verification or CallVane spending occurred. Configuration remains deferred; see STRIPE_WALLET.md. Full parity remains incomplete: customer merchant collections/Connect, subscriptions, automated payouts, advanced carrier/media execution and other items above still require application work.
+
+
+## Live controls, screening retention and reporting continuation — 2026-12-14
+
+Added permission-checked Telnyx hang-up requests from live calls, stable command deduplication, visible command status and queued answer/transfer cancellation. Requested hang-up fences later dialing; only signed carrier completion changes call outcomes and billing. Existing dispatch/configuration/allowlist gates remain authoritative. No real hang-up command was sent.
+
+Screening history retention now defaults to no expiry, supports explicit 30–7,300-day policies and runs through worker maintenance. Expired results and empty old batch records are removed per workspace; active and archived risk lists are preserved. No production retention policy was changed.
+
+Reports now include daily call/billable SVG charts, an accessible timeline table, weekday/hour heatmap with call-log filtering, and 100-row server-side call pagination with search/date/status/channel filters. Every matching call can be traversed beyond the old 1,000-row display ceiling. Local browser checks used 105 fictional records, confirmed the five-row second page and one-call heatmap filter. The database paging test traverses 1,051 records and checks foreign-workspace exclusion and local dates/hours. All 40 automated tests passed. Analytics/group/CSV still load the full workspace report dataset; database aggregation and streamed export remain scalability work. Full application and visual parity remains incomplete.
+
+No CallVane changes or spending, provider calls, production configuration, or live verification occurred. Configuration and live verification remain deferred.

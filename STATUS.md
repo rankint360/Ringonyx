@@ -1,5 +1,7 @@
 # Ringonyx build status
 
+Latest checkpoint: 2026-12-14 — 40 tests pass. Added native hang-up controls, screening retention and report charts/server call pagination. Full parity is not complete.
+
 2026-12-14 application continuation adds paginated/time-zone-aware audit and opt-in retention, buyer bid connection editor with exact-host saved-login selection, expanded pixel tokens/custom business keys, mapped migration previews/atomic import/history with source-ID replay guards, opt-in customer call/invoice notifications, session last-active/current-device metadata, and basic signed Telnyx voice with durable expiring commands and bridge-time settlement. All 37 automated tests passed after the session-metadata follow-up. Local browser checks confirmed migration mapping/commit, disabled bidder connection save, notification defaults, audit controls and unconfigured telephony. No production settings, live provider verification or CallVane spending occurred. Full parity is still incomplete.
 
 2026-12-13 Telnyx messaging continuation adds authenticated inbound SMS/MMS-metadata intake at /webhooks/telnyx/messages, raw-body Ed25519 verification with five-minute timestamp tolerance, exact workspace/profile binding, event/message duplicate/conflict protection and inbox refresh/status. It requires explicitly enabled native carrier credentials plus inboundMessaging/publicKey/messagingProfileId; existing production configuration remains unchanged. Outbound SMS, automatic forwarding, media downloads, Telnyx voice/purchase/port execution remain open. Thirty-two local tests passed, with signed fixtures only and no outbound job or provider request.
@@ -135,3 +137,14 @@ Render staging preparation adds configurable `RINGONYX_HOST`. Set it to `0.0.0.0
 Built platform-controlled hosted wallet checkout, owner payment status page, signed raw-body webhook intake, exact amount/currency/mode/workspace matching, idempotent crediting, platform-admin refund requests and cumulative signed refund reconciliation. Duplicate and reordered events do not double-credit or double-debit. Refunds arriving before payment completion are retained for up to 30 days and reconciled atomically. Other-provider settlements are flagged for review without crediting twice; refunding an uncredited extra Stripe payment does not debit the wallet.
 
 All 38 automated tests passed with mocked provider requests and signed local fixtures. The local payments page was inspected with Stripe unconfigured. No checkout, refund, production configuration, live verification or CallVane spending occurred. Configuration remains deferred; see STRIPE_WALLET.md. Full parity remains incomplete: customer merchant collections/Connect, subscriptions, automated payouts, advanced carrier/media execution and other items above still require application work.
+
+
+## Live controls, screening retention and reporting continuation — 2026-12-14
+
+Added permission-checked Telnyx hang-up requests from live calls, stable command deduplication, visible command status and queued answer/transfer cancellation. Requested hang-up fences later dialing; only signed carrier completion changes call outcomes and billing. Existing dispatch/configuration/allowlist gates remain authoritative. No real hang-up command was sent.
+
+Screening history retention now defaults to no expiry, supports explicit 30–7,300-day policies and runs through worker maintenance. Expired results and empty old batch records are removed per workspace; active and archived risk lists are preserved. No production retention policy was changed.
+
+Reports now include daily call/billable SVG charts, an accessible timeline table, weekday/hour heatmap with call-log filtering, and 100-row server-side call pagination with search/date/status/channel filters. Every matching call can be traversed beyond the old 1,000-row display ceiling. Local browser checks used 105 fictional records, confirmed the five-row second page and one-call heatmap filter. The database paging test traverses 1,051 records and checks foreign-workspace exclusion and local dates/hours. All 40 automated tests passed. Analytics/group/CSV still load the full workspace report dataset; database aggregation and streamed export remain scalability work. Full application and visual parity remains incomplete.
+
+No CallVane changes or spending, provider calls, production configuration, or live verification occurred. Configuration and live verification remain deferred.
