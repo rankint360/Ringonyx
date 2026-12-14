@@ -1,3 +1,4 @@
+import {portEnrollment} from './port-enrollment.mjs';
 import {portSubmission} from './port-submission.mjs';
 import {streamCSV} from './csv-stream.mjs';
 import {portEligibility} from './port-eligibility.mjs';
@@ -445,6 +446,7 @@ const portChecks=portEligibility(db,{query,run,fail,now,configuration:account=>d
 portSubmit=portSubmission(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxPorting(account),ports:portChecks,shop});
 const numberFees=numberBilling(db,{query,run,transaction,fail,now,shop});
 const nativeNumbers=telnyxNumbers(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxNumbers(account),numbers,options:{onPurchase:(account,site,monthly)=>numberFees.enroll(account,site,monthly),onRelease:(account,site)=>numberFees.end(account,site)}});
+const portEnroll=portEnrollment(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxPorting(account),ports:portChecks,shop,addSite,numberFees});
 const intelligenceJobs=intelligence(db,{query,run,transaction,required,whole,fail,now,deliveries,shop,invoices,life});
 const financeJobs=financeWorkbench(db,{query,run,transaction,required,fail,now,invoices,exchange,life});
 const applicationJobs=application(db,{query,run,transaction,required,whole,phone,fail,now,write,shop,exchange,invoices,workbench,comms});
@@ -886,6 +888,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/wallet-checkout'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);return json({...stripeMoney.read(user.account),requests:shop.read(user.account).requests,wallet:shop.balance(user.account)});}
     if(req.method==='POST'&&pathname==='/api/wallet-checkout/create'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await stripeMoney.checkout(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-hangup'){const result=telnyxCalls.hangup(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(pathname==='/api/ports/enrollment'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);if(req.method==='GET')return json(portEnroll.read(user,new URL(req.url,'http://localhost').searchParams.get('id')));if(req.method==='POST'){const result=await portEnroll.enroll(user,await body(req));ops.audit(user,pathname);return json(result);}}
     if(pathname==='/api/ports/submission'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);if(req.method==='GET')return json(portSubmit.read(user,new URL(req.url,'http://localhost').searchParams.get('id')));if(req.method==='POST'){const result=await portSubmit.submit(user,await body(req));ops.audit(user,pathname);return json(result);}}
     if(req.method==='POST'&&pathname==='/api/ports/submission-reconcile'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await portSubmit.reconcile(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/ports/track'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=portChecks.track(user,await body(req));ops.audit(user,pathname);return json(result);}

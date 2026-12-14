@@ -170,3 +170,14 @@ The deferred native connection additionally needs an explicit integer `portingFe
 All 54 automated tests passed with fictional wallets and mocked confirmation/reconciliation, including durable pre-request reservation, no repeated interrupted POST, exact fee/authority/role validation, once-only capture, cancellation and late-completion review. Porting async button error recovery was also corrected and syntax checked. Configuration and live verification remain deferred. Full parity remains incomplete.
 
 Confirmation API reference: https://developers.telnyx.com/api-reference/porting-orders/submit-a-porting-order .
+
+
+## Ported number ownership and monthly enrolment — 2026-12-14
+
+Added owner-confirmed enrolment of a reconciled completed port-in. The original carrier credential fingerprint, settled port fee and canonical ported order must match; a separate carrier phone-number GET must return the exact ID, E.164 number, active state and US/Canada country. A foreign-workspace number, old Twilio binding, active call or existing carrier/billing enrolment prevents registration. Raw carrier phone records and external PINs are not retained.
+
+The explicit deferred `portedNumberMonthlyCents` quote is accepted by the owner before the first month's reservation/capture and renewal schedule are saved atomically with inventory/ownership evidence. Repeated enrolment does not charge again or repeat the lookup. The original UTC month-day renewal anchor starts at confirmed Ringonyx enrolment; earlier carrier costs are not backfilled. Newly enrolled numbers stay quarantined, acquire no automatic voice binding and can use the existing ownership-checked Telnyx release workflow. Routing and provider connection configuration remain deferred.
+
+All 55 automated tests passed. New mocked checks cover wrong carrier number, foreign workspace, exact first-month pricing, first-charge/renewal idempotency, quarantine and private-response omission. No carrier GET, port, purchase, charge, production setting, live verification or CallVane spending occurred. Full parity remains incomplete; native port-out handling, rejected-submission retry UX, advanced voice/media, merchant collections/payouts and the other recorded application gaps remain open.
+
+Carrier number schema: https://developers.telnyx.com/api-reference/phone-number-configurations/retrieve-a-phone-number .
