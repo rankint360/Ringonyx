@@ -1,3 +1,7 @@
+import {renderTelephony} from './telephony.js';
+import {renderCustomerNotifications} from './customer-notifications.js';
+import {renderMigration} from './migration.js';
+import {renderBuyerConnections} from './buyer-connections.js';
 import {renderBillingSchedules} from './billing-schedules.js';
 import {renderRoutingRules} from './routing-rules.js';
 import { mountConsole, unmountConsole, renderConsole } from './console.js';
@@ -280,6 +284,10 @@ async function renderContent() {
   if(await renderDevelopers({request,escape,session}))return;
   if(await renderBranding({request,escape,session}))return;
   if(await renderPhoneApp({request,escape,session}))return;
+  if(await renderTelephony({request,escape,session}))return;
+  if(await renderCustomerNotifications({request,escape,session}))return;
+  if(await renderMigration({request,escape,session}))return;
+  if(await renderBuyerConnections({request,escape,session}))return;
   if(await renderBillingSchedules({request,escape,session}))return;
   if(await renderRoutingRules({request,escape,session}))return;
   if(await renderOperationsPages({request,escape,session,money}))return;

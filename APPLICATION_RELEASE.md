@@ -54,3 +54,10 @@ The new /handling editor replaces the previous generic routing surface. /billing
 ## Signed Telnyx inbound inbox
 
 2026-12-13 Telnyx messaging continuation adds authenticated inbound SMS/MMS-metadata intake at /webhooks/telnyx/messages, raw-body Ed25519 verification with five-minute timestamp tolerance, exact workspace/profile binding, event/message duplicate/conflict protection and inbox refresh/status. It requires explicitly enabled native carrier credentials plus inboundMessaging/publicKey/messagingProfileId; existing production configuration remains unchanged. Outbound SMS, automatic forwarding, media downloads, Telnyx voice/purchase/port execution remain open. Thirty-two local tests passed, with signed fixtures only and no outbound job or provider request.
+
+
+## Application continuation, 2026-12-14
+
+2026-12-14 application continuation adds paginated/time-zone-aware audit and opt-in retention, buyer bid connection editor with exact-host saved-login selection, expanded pixel tokens/custom business keys, mapped migration previews/atomic import/history with source-ID replay guards, opt-in customer call/invoice notifications, session last-active/current-device metadata, and basic signed Telnyx voice with durable expiring commands and bridge-time settlement. All 37 automated tests passed after the session-metadata follow-up. Local browser checks confirmed migration mapping/commit, disabled bidder connection save, notification defaults, audit controls and unconfigured telephony. No production settings, live provider verification or CallVane spending occurred. Full parity is still incomplete.
+
+New pages: /buyers/connections, /settings/move-from-ringba, /customers/notifications and /settings/telephony; /settings/activity now has cursor navigation and workspace-time-zone filtering. Existing live configuration is untouched. See the current parity register for explicit remaining adapters/media/UI work.

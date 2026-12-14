@@ -1,3 +1,8 @@
+import {telnyxVoice} from './telnyx-voice.mjs';
+import {customerNotifications} from './customer-notifications.mjs';
+import {migrationWorkbench} from './migration-workbench.mjs';
+import {auditLog} from './audit-log.mjs';
+import {buyerConnections} from './buyer-connections.mjs';
 import {telnyxMessaging} from './telnyx-messaging.mjs';
 import {customerSchedules} from './customer-schedules.mjs';
 import {routingRules} from './routing-rules.mjs';
@@ -111,7 +116,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -128,7 +133,7 @@ const routes = {
   assignments: 'SELECT a.* FROM assignments a JOIN sites s ON s.id=a.site WHERE s.account=? ORDER BY a.started DESC',
   calls: `SELECT c.*, s.name AS site_name,s.number AS site_number, r.name AS renter_name,(SELECT COUNT(*) FROM booking_charges b WHERE b.call=c.id) AS bookings,
     COALESCE(ch.cents, 0) AS cents, a.minimum AS qualification_minimum, a.rate AS agreed_rate,
-    il.invoice, cc.sid IS NOT NULL AS carrier, ca.campaign, ca.number AS tracking_number,
+    il.invoice, (cc.sid IS NOT NULL OR tv.call IS NOT NULL) AS carrier,CASE WHEN tv.call IS NOT NULL THEN 'telnyx' WHEN cc.sid IS NOT NULL THEN 'twilio' END AS carrier_provider, ca.campaign, ca.number AS tracking_number,
     sr.destination AS simulated_destination, sr.menu_status AS simulated_menu_status, sr.steps AS routing_steps,
     cx.caller AS caller_number,cx.zip AS caller_zip,ci.source AS imported_from,ci.external_id AS imported_reference,ci.revenue AS historical_revenue,
     rc.state AS caller_state,cp.result AS protection_result,COALESCE(qa.reason,CASE WHEN cp.result='blocked' THEN 'Caller did not pass the press-1 filter.' END) AS qualification_reason,qa.duplicate_of,an.disposition,an.note AS operator_note,an.tags AS operator_tags,
@@ -139,7 +144,7 @@ const routes = {
     LEFT JOIN assignments a ON a.id=c.assignment LEFT JOIN renters r ON r.id=a.renter
     LEFT JOIN charges ch ON ch.call=c.id LEFT JOIN invoice_lines il ON il.call=c.id
     LEFT JOIN call_import_entries ci ON ci.call=c.id
-    LEFT JOIN carrier_calls cc ON cc.call=c.id
+    LEFT JOIN carrier_calls cc ON cc.call=c.id LEFT JOIN telnyx_voice_calls tv ON tv.call=c.id
     LEFT JOIN call_attribution ca ON ca.call=c.id LEFT JOIN simulated_routes sr ON sr.call=c.id
     LEFT JOIN call_context cx ON cx.call=c.id
     LEFT JOIN local_network_calls ln ON ln.call=c.id LEFT JOIN network_calls nc ON nc.id=ln.network_call LEFT JOIN buyers nb ON nb.id=nc.buyer LEFT JOIN network_invoice_lines nli ON nli.call=nc.id LEFT JOIN network_qualification nq ON nq.call=nc.id LEFT JOIN network_call_evidence nce ON nce.call=nc.id LEFT JOIN network_decisions nd ON nd.call=nc.id
@@ -289,9 +294,14 @@ function simulate(site, source, account, data) {
   if(!destination)alertJobs.event(account,{id:'routing-warning:'+id,type:'workspace.warning',call:{id}});
   workbench.snapshot(account,id,destination,decision);
   run('INSERT INTO call_context VALUES (?,?,?)',id,data.caller ? phone(data.caller):'',typeof data.zip==='string'?data.zip:'');
-  applicationJobs.snapshot(id,account,data);if(destination)phoneJobs.incoming(account,id);
+  applicationJobs.snapshot(id,account,data);pixels.snapshot(account,id,data.tags||{});if(destination)phoneJobs.incoming(account,id);
   const recording = comms.simulateRecording(id, site.id, destination, data.recordingConsent);
   return { id, destination, recording };
+}
+function prepareTelnyx(site,source,context){
+ const complex=query('SELECT site FROM site_flows WHERE site=? UNION SELECT site FROM site_target_groups WHERE site=? UNION SELECT site FROM site_routing_rules WHERE site=? UNION SELECT site FROM site_menus WHERE site=?',site.id,site.id,site.id,site.id).length;
+ if(complex||query('SELECT site FROM number_management WHERE site=? AND quarantined=1',site.id).length){const id=randomUUID();run('INSERT INTO calls VALUES (?,?,NULL,?,?,NULL,?)',id,site.id,source,now(),'unrouted');run('INSERT INTO call_context VALUES (?,?,?)',id,context.caller,'');applicationJobs.snapshot(id,site.account,context);routingPlans.snapshot(id,{steps:[],next:null,menuStatus:complex?'carrier-executor-required':'quarantined'});return {id,destination:null};}
+ const call=simulate(site,source,site.account,context);if(call.destination&&query('SELECT id FROM sites WHERE number=?',call.destination).length){run("UPDATE calls SET outcome='unrouted',assignment=NULL WHERE id=?",call.id);exchange.cancelDirect(site.account,call.id);call.destination=null;}pixels.emit(site.account,call.id,'incoming');return call;
 }
 function previewRouting(account,site,data){
   const preview=routingPlans.preview(account,site,data.failed??[],data.digit,data.scenario,data.caller);
@@ -400,7 +410,7 @@ const deliveries = delivery(db, { query, run, transaction, required, fail, now }
   const table=result.type==='carrier'?'carrier_requests':result.type==='bid'?'auctions':'intelligence_requests';
   if (!query('SELECT id FROM '+table+' WHERE id=? AND account=?',result.request,account).length) fail('Unknown provider request.',404);
   return result.type==='carrier'?numbers.event(result):result.type==='bid'?bidAuctions.event(result):intelligenceJobs.event(result);
-},recording:(account,id)=>life.recording(account,id),phoneSubscription:(account,id)=>phoneJobs.subscription(account,id),expirePush:(account,id)=>phoneJobs.expire(account,id),emailBrand:account=>brandJobs.public(account)});
+},carrierCommandAllowed:(account,call,command)=>telnyxCalls.allowed(account,call,command),buyerConnection:(account,id)=>buyerLinks.get(account,id),recording:(account,id)=>life.recording(account,id),phoneSubscription:(account,id)=>phoneJobs.subscription(account,id),expirePush:(account,id)=>phoneJobs.expire(account,id),emailBrand:account=>brandJobs.public(account)});
 const spikeJobs=callProtection(db,{query,run,fail,now});
 const brandJobs=branding(db,{query,run,transaction,required,fail,now},{reservedHosts:[adminHost,process.env.RINGONYX_PUBLIC_HOST,process.env.RINGONYX_APP_HOST].filter(Boolean)});
 const phoneJobs=phoneApp(db,{query,run,transaction,required,fail,now,deliveries});
@@ -421,10 +431,15 @@ const intelligenceJobs=intelligence(db,{query,run,transaction,required,whole,fai
 const financeJobs=financeWorkbench(db,{query,run,transaction,required,fail,now,invoices,exchange,life});
 const applicationJobs=application(db,{query,run,transaction,required,whole,phone,fail,now,write,shop,exchange,invoices,workbench,comms});
 const bidAuctions=auctions(db,{query,run,transaction,required,whole,fail,now,deliveries,exchange});
+const telnyxCalls=telnyxVoice(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxVoice(account),prepare:prepareTelnyx,complete,deliveries});
+const customerAlerts=customerNotifications(db,{query,run,transaction,fail,now,deliveries,invoices,exchange});
+const migrations=migrationWorkbench(db,{query,run,transaction,fail,now,write,workbench,exchange,routing:routingPlans,shop,options:{enabled:process.env.RINGONYX_MIGRATION_READ_ENABLED,hosts:process.env.RINGONYX_DELIVERY_HOSTS}});
+const auditStore=auditLog(db,{query,run,fail,now});
+const buyerLinks=buyerConnections(db,{query,run,fail,now});
 const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
-  alertJobs.schedule();historyImports.expire();
+  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);
     bidAuctions.expire(account.id);
@@ -444,8 +459,8 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
-      historyImports.expire();
-      try { alertJobs.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
+      historyImports.expire();auditStore.expire();migrations.expire();access.expire();
+      try { telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
           shop.renew(account.id);
@@ -456,7 +471,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
       }
       lastMaintenance=Date.now();
     }
-    try { await deliveries.dispatch(); } catch(error) {console.error('Delivery worker failed:',error.message);}
+    try { telnyxCalls.settle();await deliveries.dispatch(); } catch(error) {console.error('Delivery worker failed:',error.message);}
     await pause(100);
   }
   db.close();
@@ -531,6 +546,14 @@ const assets = {
   '/websites': ['index.html', 'text/html'],
   '/renters': ['index.html', 'text/html'],
   '/buyers': ['index.html', 'text/html'],
+  '/settings/telephony':['index.html','text/html'],
+  '/telephony.js':['telephony.js','text/javascript'],
+  '/customers/notifications':['index.html','text/html'],
+  '/customer-notifications.js':['customer-notifications.js','text/javascript'],
+  '/settings/move-from-ringba':['index.html','text/html'],
+  '/migration.js':['migration.js','text/javascript'],
+  '/buyers/connections':['index.html','text/html'],
+  '/buyer-connections.js':['buyer-connections.js','text/javascript'],
   '/billing-schedules':['index.html','text/html'],
   '/billing-schedules.js':['billing-schedules.js','text/javascript'],
   '/routing-rules.js':['routing-rules.js','text/javascript'],
@@ -659,6 +682,7 @@ const server = createServer(async (req, res) => {
       fail('Inbound voice is paused.', 503);
     }
     if (await handleVoice(req, res, pathname)) return;
+    if(pathname==='/webhooks/telnyx/voice'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);return json(telnyxCalls.receive(await readBody(req,100000),req.headers));}
     if(pathname==='/webhooks/telnyx/messages'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);return json(telnyxMessages.receive(await readBody(req,100000),req.headers));}
     if (['POST','PUT','PATCH','DELETE'].includes(req.method) && req.headers.origin) {
       const expectedOrigin = (production ? 'https://' : 'http://') + req.headers.host;
@@ -818,6 +842,16 @@ const server = createServer(async (req, res) => {
         revisions:routingPlans.revisions(user.account),numbers:numbers.read(user.account),intelligence:intelligenceJobs.read(user.account),
         auctions:bidAuctions.read(user.account) });
     }
+    if(req.method==='GET'&&pathname==='/api/voice/telnyx')return json(telnyxCalls.read(user.account));
+    if(req.method==='POST'&&pathname==='/api/voice/telnyx-bind'){const result=telnyxCalls.bind(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='POST'&&pathname==='/api/voice/telnyx-reconcile'){if(user.role!=='owner')fail('Settings access required.',403);return json(telnyxCalls.settle(user.account));}
+    if(req.method==='GET'&&pathname==='/api/customer-notifications'){const params=new URL(req.url,'http://localhost').searchParams;return json(customerAlerts.read(user.account,params.get('kind'),params.get('party')));}
+    if(req.method==='POST'&&pathname==='/api/customer-notifications'){const result=customerAlerts.save(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='POST'&&pathname==='/api/customer-notifications/run'){if(user.role!=='owner')fail('Financial access required.',403);return json(customerAlerts.schedule(user.account));}
+    if(req.method==='GET'&&pathname==='/api/migration'){if(user.role!=='owner')fail('Settings access required.',403);return json(migrations.read(user.account));}
+    if(req.method==='POST'&&pathname.startsWith('/api/migration/')){const action=pathname.slice('/api/migration/'.length),data=await body(req,2100000);if(user.role!=='owner')fail('Settings access required.',403);const result=action==='inspect'?migrations.inspect(data):action==='preview'?migrations.preview(user,data):action==='commit'?migrations.commit(user,data.id):action==='discover'?await migrations.discover(user,data):fail('Unknown migration operation.',404);ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/buyer-connections'){if(user.role!=='owner')fail('Settings access required.',403);return json(buyerLinks.read(user.account));}
+    if(req.method==='POST'&&pathname==='/api/buyer-connections'){const result=buyerLinks.save(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/messaging-status')return json({telnyxConfigured:Boolean(deliveries.telnyxInbound(user.account)),received:query('SELECT COUNT(*) AS count FROM telnyx_message_receipts WHERE account=?',user.account)[0].count});
     if(req.method==='GET'&&pathname==='/api/customer-schedules')return json(scheduleJobs.read(user.account));
     if(req.method==='POST'&&pathname==='/api/customer-schedules'){const result=scheduleJobs.save(user,await body(req));ops.audit(user,pathname);return json(result);}
@@ -830,7 +864,9 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/number-overview')return json(query(`SELECT s.*,COALESCE(m.quarantined,0) AS quarantined,COALESCE(m.monthly_cents,0) AS monthly_cents,r.name AS renter_name,COALESCE((SELECT b.name FROM setup_projects p JOIN buyers b ON b.id=p.party WHERE p.site=s.id AND p.kind='buyer' ORDER BY p.created DESC LIMIT 1),'') AS buyer_name,(SELECT group_concat(label,', ') FROM site_routes WHERE site=s.id) AS phones,(SELECT MAX(created) FROM calls WHERE site=s.id) AS last_call,(SELECT COUNT(*) FROM calls WHERE site=s.id AND created>=?) AS recent_calls,(SELECT COUNT(*) FROM inbound_messages WHERE site=s.id) AS texts,(SELECT g.name FROM site_target_groups l JOIN target_groups g ON g.id=l.group_id WHERE l.site=s.id) AS target_group,(SELECT r.name FROM site_routing_rules b JOIN routing_rules r ON r.id=b.rule WHERE b.site=s.id) AS routing_rule,(SELECT f.name FROM site_flows l JOIN call_flows f ON f.id=l.flow WHERE l.site=s.id) AS flow FROM sites s LEFT JOIN number_management m ON m.site=s.id LEFT JOIN assignments a ON a.site=s.id AND a.ended IS NULL LEFT JOIN renters r ON r.id=a.renter WHERE s.account=? ORDER BY s.name`,new Date(Date.now()-30*86400000).toISOString(),user.account));
     if(req.method==='GET'&&pathname==='/api/rtb-metrics')return json({requests:query('SELECT kind,day,count FROM network_request_metrics WHERE account=? ORDER BY day DESC',user.account),auctions:bidAuctions.read(user.account),targets:query(`SELECT t.auction,t.buyer,b.name,r.cents,r.timely,j.state,j.error FROM auction_targets t JOIN auctions a ON a.id=t.auction JOIN buyers b ON b.id=t.buyer LEFT JOIN auction_bids r ON r.auction=t.auction AND r.buyer=t.buyer LEFT JOIN delivery_jobs j ON j.reference=t.auction || ':' || t.buyer AND j.provider='bidding' AND j.account=a.account WHERE a.account=? ORDER BY a.created DESC LIMIT 5000`,user.account)});
     if(req.method==='GET'&&pathname==='/api/reporting')return json({calls:query(routes.calls+' WHERE s.account=? ORDER BY c.created DESC',user.account),network:exchange.list(user.account,'viewer').calls,costs:query('SELECT created,cents,kind FROM usage_events WHERE account=?',user.account)});
-    if(req.method==='GET'&&pathname==='/api/audit'){const params=new URL(req.url,'http://localhost').searchParams,actor=(params.get('actor')||'').slice(0,100),operation=(params.get('operation')||'').slice(0,100),from=params.get('from')||'0000-01-01',through=params.get('through')||'9999-12-31';if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(through)||from>through)fail('Choose valid audit dates.');return json(query('SELECT id,actor,operation,created FROM workspace_audit WHERE account=? AND instr(lower(actor),lower(?))>0 AND instr(lower(operation),lower(?))>0 AND substr(created,1,10)>=? AND substr(created,1,10)<=? ORDER BY created DESC,id LIMIT 1000',user.account,actor,operation,from,through));}
+    if(req.method==='POST'&&pathname==='/api/tracking-pixels/tag'){const result=pixels.registerTag(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/audit')return json(auditStore.read(user.account,new URL(req.url,'http://localhost').searchParams));
+    if(req.method==='POST'&&pathname==='/api/audit-retention'){const result=auditStore.save(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/application')return json(applicationJobs.read(user.account));
     if(req.method==='POST'&&pathname.startsWith('/api/application/')){const result=applicationJobs.write(user,pathname.slice('/api/application/'.length),await body(req,2500000));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/screening')return json(screeningJobs.read(user.account));
@@ -1146,7 +1182,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && done) {
       const data = await body(req);
       return json(transaction(() => {
-        if (query('SELECT call FROM carrier_calls WHERE call=?', done[1]).length) fail('Unknown simulated call', 404);
+        if (query('SELECT call FROM carrier_calls WHERE call=? UNION SELECT call FROM telnyx_voice_calls WHERE call=?', done[1],done[1]).length) fail('Unknown simulated call', 404);
         return complete(done[1], data, user.account);
       }));
     }

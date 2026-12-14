@@ -132,3 +132,6 @@ For subsequent sessions, append the date, STATUS.md step numbers, change, and ve
 
 
 | 2026-12-13 | Telnyx inbound inbox | Added signed SMS/MMS-metadata webhook, encrypted configuration lookup, exact profile/number workspace scope, duplicate/conflict guards, inbox status and five-second visible-page refresh. | 32 local tests passed; generated Ed25519 fixtures cover tamper, expiry, wrong profile, replay and zero outbound jobs. No live credentials/configuration or provider requests. |
+
+
+| 2026-12-14 | Application parity continuation | Audit cursor/time-zone/retention controls; buyer bid connection UI; custom pixel keys; mapped object migration; customer notices; session activity; signed basic Telnyx voice command/settlement pipeline. | All 37 tests passed after the session-metadata follow-up. Local browser checked new pages with fictional data. No source mutations/spend, provider requests or production configuration. Full parity remains open. |

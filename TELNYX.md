@@ -25,3 +25,16 @@ References checked for this implementation:
 
 - https://developers.telnyx.com/docs/messaging/messages/receiving-webhooks
 - https://support.telnyx.com/en/articles/4334722-how-to-leverage-webhooks
+
+
+## Basic native voice application code (2026-12-14)
+
+Signed /webhooks/telnyx/voice callbacks and durable answer/transfer/hangup commands are implemented for basic US/Canada forwarding. Deferred native carrier credentials additionally require inboundVoice:true, publicKey and connectionId. Explicit local receiving-number bindings are managed at /settings/telephony; no bindings or carrier configuration were made in production. Global delivery enablement and exact api.telnyx.com allowlisting are independently required. Existing Twilio bindings must be removed before switching a number.
+
+Bridge-time settlement waits 30 seconds after hangup, handles reordered bridge events within that window and qualifies once. Native call-control identifiers remain internal. Commands have stable IDs and expire after 60 seconds. Basic target eligibility and buyer/renter contracts apply; advanced attached flows/groups/rules/menus fail closed. Telnyx purchase/release/ports, recordings, fallback/press-1/caller-ID preferences, simultaneous calls and browser media are still application work. No real command, call, purchase or live verification was executed.
+
+Protocol references checked:
+
+- https://developers.telnyx.com/api-reference/call-commands/answer-call
+- https://developers.telnyx.com/api-reference/call-commands/transfer-call
+- https://support.telnyx.com/en/articles/4334722-how-to-leverage-webhooks

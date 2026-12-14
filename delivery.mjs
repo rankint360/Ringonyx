@@ -77,6 +77,7 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
   }
   return {
     providers, enqueue, nativeProviders,
+    telnyxVoice(account){const row=query("SELECT c.secret,c.enabled,COALESCE(m.mode,'gateway') AS mode FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider WHERE c.account=? AND c.provider='carrier'",account)[0];if(!row?.enabled||row.mode!=='native'||!row.secret)return null;let c;try{c=JSON.parse(decrypt(row.secret));}catch{return null;}return c.service==='telnyx'&&c.inboundVoice===true&&typeof c.publicKey==='string'&&typeof c.connectionId==='string'&&c.connectionId?{publicKey:c.publicKey,connectionId:c.connectionId}:null;},
     telnyxInbound(account){const row=query("SELECT c.secret,c.enabled,COALESCE(m.mode,'gateway') AS mode FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider WHERE c.account=? AND c.provider='carrier'",account)[0];if(!row?.enabled||row.mode!=='native'||!row.secret)return null;let c;try{c=JSON.parse(decrypt(row.secret));}catch{return null;}return c.service==='telnyx'&&c.inboundMessaging===true&&typeof c.publicKey==='string'&&typeof c.messagingProfileId==='string'&&c.messagingProfileId?{publicKey:c.publicKey,messagingProfileId:c.messagingProfileId}:null;},
 
     read(account) {
@@ -175,6 +176,7 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
         let error = null;
         let result = null;
         try {
+          if(job.provider==='carrier'&&JSON.parse(job.payload).type==='carrier.voice-command'&&JSON.parse(job.payload).deadline<now())throw Error('Voice command window expired.');
           if(job.provider==='push'&&JSON.parse(job.payload).deadline<now())throw Error('Push notification window expired.');
           if (job.provider==='bidding') {
             const deadline=JSON.parse(job.payload).deadline;
@@ -191,7 +193,8 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
             .update(timestamp+'.'+job.payload).digest('hex');
           const payload=JSON.parse(job.payload);
           const credentials=mode==='native' ? JSON.parse(connection.secret ? decrypt(connection.secret) : '{}') : null;
-          const request=mode==='native' ? nativeRequest(job.provider,url.href,credentials,payload,{recording:id=>options.recording?.(job.account,id),phoneSubscription:id=>options.phoneSubscription?.(job.account,id),emailBrand:options.emailBrand?.(job.account),authorize:(id,url)=>authorize(job.account,id,url)}) : {url:url.href,method:'POST',headers,body:job.payload};
+          if(payload.type==='carrier.voice-command'&&(mode!=='native'||credentials?.service!=='telnyx'))throw Error('Telnyx voice commands require the matching native connection.');
+          const request=mode==='native' ? nativeRequest(job.provider,url.href,credentials,payload,{now:now(),carrierCommandAllowed:(call,command)=>options.carrierCommandAllowed?.(job.account,call,command),buyerConnection:id=>options.buyerConnection?.(job.account,id),recording:id=>options.recording?.(job.account,id),phoneSubscription:id=>options.phoneSubscription?.(job.account,id),emailBrand:options.emailBrand?.(job.account),authorize:(id,url)=>authorize(job.account,id,url)}) : {url:url.href,method:'POST',headers,body:job.payload};
           if (!allowed.includes(new URL(request.url).hostname)) throw Error('Native API host is not in the server delivery allowlist.');
           const response = await (options.fetch || fetch)(request.url,{
             method:request.method,headers:{...request.headers,'Idempotency-Key':job.id},body:request.body,redirect:'error',signal:AbortSignal.timeout(job.provider==='bidding' ? Math.max(1,Math.min(10000,Date.parse(payload.deadline)-Date.parse(now()))) : 60000)
@@ -212,7 +215,7 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
           run('INSERT INTO delivery_attempts (job,status,error,created) VALUES (?,?,?,?)',job.id,status,error,now());
           const attempts = job.attempts+1;
           const expiredPush=job.provider==='push'&&[404,410].includes(status);if(expiredPush)options.expirePush?.(job.account,JSON.parse(job.payload).subscription);
-          const state = error ? (attempts>=5||expiredPush||job.provider==='push'&&JSON.parse(job.payload).deadline<now() ? 'failed':'queued'):'delivered';
+          const state = error ? (attempts>=5||expiredPush||job.provider==='carrier'&&JSON.parse(job.payload).type==='carrier.voice-command'&&JSON.parse(job.payload).deadline<now()||job.provider==='push'&&JSON.parse(job.payload).deadline<now() ? 'failed':'queued'):'delivered';
           run('UPDATE delivery_jobs SET state=?,attempts=?,error=?,lease=NULL,available=? WHERE id=?',
             state,attempts,error,new Date(Date.parse(now())+Math.min(3600000,30000*2**attempts)).toISOString(),job.id);
           run('DELETE FROM delivery_leases WHERE job=? AND owner=?',job.id,job.owner);

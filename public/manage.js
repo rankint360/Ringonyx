@@ -61,8 +61,8 @@ export async function renderManagement({ request, escape: e, money, session, for
           form('Confirm authenticator','management/totp-enable',
             field('current','Current password','type="password" autocomplete="current-password"') +
             field('code','Six-digit code','inputmode="numeric" autocomplete="one-time-code"'),'Enable authenticator')) +
-        section('Active sessions',rows(['Device','Server-observed address','Signed in','Expires','Action'],data.sessions.map(item =>
-          [e(item.device || 'Unknown'),e(item.address || '—'),e(item.created || '—'),
+        section('Active sessions',rows(['Device','Server-observed address','Signed in','Last active','Expires','Action'],data.sessions.map(item =>
+          [e(item.device || 'Unknown')+(item.current?' <strong>This device</strong>':''),e(item.address || '—'),e(item.created || '—'),e(item.last_seen?new Date(item.last_seen).toLocaleString():'Not recorded'),
             e(new Date(item.expires).toLocaleString()), '<form data-action="management/revoke-session"><input type="hidden" name="id" value="' +
             e(item.id) + '"><button>Sign out session</button></form>']))) +
         section('Login history',rows(['When','Event','Device','Server-observed address'],data.history.map(item =>

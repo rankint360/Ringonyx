@@ -72,6 +72,9 @@ test('pixel templates encode values, scope attachments, redact caller data and q
     assert.doesNotThrow(()=>pixels.emit('a','c','incoming'));
     assert.equal(pixels.read('a').errors.length,1);
     assert.equal(helpers.query('SELECT cents FROM charges WHERE call=?','c')[0].cents,5000);
+    pixels.registerTag(owner,{key:'vertical'});assert.throws(()=>pixels.registerTag(owner,{key:'caller_phone'}));pixels.snapshot('a','c',{vertical:'roofing & x=1',caller_phone:'private'});
+    pixels.save(owner,{name:'Custom business fields',event:'converted',method:'POST',url:'https://tracker.example.test/custom',body:'{"vertical":"{tag:vertical}","region":"{caller_region}","payout":"{publisher_payout_cents}"}',enabled:true,sites:['s']});pixels.emit('a','c','converted');assert.equal((await queue.dispatch()).sent,1);assert.deepEqual(JSON.parse(sent.at(-1).body),{vertical:'roofing & x=1',region:'',payout:'0'});assert.equal(sent.at(-1).body.includes('private'),false);
+
   }finally{db.close();}
 });
 test('delivery vault redacts secrets and durable retries keep the same idempotency key',async()=>{

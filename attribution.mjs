@@ -68,6 +68,7 @@ export function attribution(db, { query, run, transaction, fail, phone }) {
         for (const key of ['gclid','gbraid','wbraid','fbclid','medium','term','content']) {
           if (typeof data[key]==='string' && data[key].length<=500) context[key]=data[key];
         }
+        if(data.tags&&typeof data.tags==='object'&&!Array.isArray(data.tags)){context.tags={};for(const r of query('SELECT key FROM custom_pixel_keys WHERE account=?',record.account))if(typeof data.tags[r.key]==='string'&&data.tags[r.key].length<=200)context.tags[r.key]=data.tags[r.key];}
         for (const key of ['page','referrer']) {
           try { const url=new URL(data[key]); if (['http:','https:'].includes(url.protocol)) context[key]=url.origin+url.pathname.slice(0,1000); } catch {}
         }

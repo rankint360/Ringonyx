@@ -562,6 +562,7 @@ test('workspace sessions isolate reads, writes, assignments, and call completion
   const memberSettings = (await api('management', { cookie: memberSession })).data;
   assert.ok(memberSettings.history.some(row => row.event === 'Signed in'));
   assert.ok(memberSettings.sessions.some(row => row.device));
+  assert.ok(memberSettings.sessions.some(row=>row.current&&row.last_seen));
   assert.equal(memberSettings.teamHistory.length, 0);
   await post(owner, 'management/caller-list', { list: 'Local suppression', value: '+16025550777', operation: 'block' }, 200);
   await post(memberSession, 'management/caller-list', { list: 'Denied', value: '+16025550777', operation: 'remove' }, 403);

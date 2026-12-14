@@ -25,6 +25,7 @@ export function initializeVoice(db) {
 }
 
 export function enableNumber(db, site, source) {
+  if(db.prepare("SELECT name FROM sqlite_master WHERE name='telnyx_voice_numbers'").get()&&db.prepare('SELECT site FROM telnyx_voice_numbers WHERE site=?').get(site))throw Error('Remove the Telnyx voice binding before enabling Twilio.');
   if (!source?.trim() || source.length > 200) throw Error('Enter a source label of 1 to 200 characters.');
   if (!db.prepare('SELECT id FROM sites WHERE id=?').get(site)) throw Error('Unknown site.');
   db.prepare(`INSERT INTO voice_numbers VALUES (?, ?) ON CONFLICT(site) DO UPDATE SET source=excluded.source`)

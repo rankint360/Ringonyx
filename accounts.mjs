@@ -74,6 +74,7 @@ export function accountAccess(db, { secure }) {
   CREATE TABLE IF NOT EXISTS session_devices (
     token TEXT PRIMARY KEY, device TEXT NOT NULL, address TEXT NOT NULL, created TEXT NOT NULL
   );`);
+  db.exec('CREATE TABLE IF NOT EXISTS session_activity(token TEXT PRIMARY KEY REFERENCES sessions(token) ON DELETE CASCADE,last_seen TEXT NOT NULL)');
   function log(user, req, event) {
     if (!user) return;
     db.prepare('DELETE FROM login_history WHERE created<?').run(new Date(Date.now() - 180 * 86400000).toISOString());
@@ -91,7 +92,8 @@ export function accountAccess(db, { secure }) {
   const cookie = (value, age) => cookieName + '=' + value + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + age + (secure ? '; Secure' : '');
   const session = req => {
     const value = token(req);
-    return value && findSession.get(digest(value), Date.now());
+    if(!value)return undefined;const sessionDigest=digest(value),user=findSession.get(sessionDigest,Date.now());if(!user)return undefined;
+    const seen=new Date().toISOString(),cutoff=new Date(Date.now()-60000).toISOString();db.prepare('INSERT INTO session_activity VALUES (?,?) ON CONFLICT(token) DO UPDATE SET last_seen=excluded.last_seen WHERE session_activity.last_seen<?').run(sessionDigest,seen,cutoff);return {...user,sessionDigest};
   };
   function revoke(req) {
     const value = token(req);
@@ -99,6 +101,7 @@ export function accountAccess(db, { secure }) {
   }
   return {
     session,
+    expire(){db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());db.prepare('DELETE FROM session_devices WHERE token NOT IN (SELECT token FROM sessions)').run();db.prepare('DELETE FROM login_history WHERE created<?').run(new Date(Date.now()-180*86400000).toISOString());},
     invite(account, renter, email, fail) {
       email = typeof email === 'string' ? email.trim().toLowerCase() : '';
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) fail('Enter a valid email.');

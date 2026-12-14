@@ -77,9 +77,9 @@ export function management(db, { query, run, transaction, fail, required, now })
           WHERE u.account=? AND r.user IS NULL ORDER BY u.email`, user.account) : [],
         invitations: user.role === 'owner' ? query('SELECT i.email,COALESCE(w.role,i.role) AS role,i.expires FROM team_invites i LEFT JOIN invite_workspace_roles w ON w.token=i.token WHERE i.account=?', user.account) : [],
         states: query('SELECT kind,party,state FROM customer_states WHERE account=?', user.account),
-        sessions: query(`SELECT s.token,s.expires,d.device,d.address,d.created FROM sessions s
+        sessions: query(`SELECT s.token,s.expires,d.device,d.address,d.created,a.last_seen FROM sessions s LEFT JOIN session_activity a ON a.token=s.token
           LEFT JOIN session_devices d ON d.token=s.token WHERE s.user=? ORDER BY s.expires DESC`, user.id)
-          .map(({ token, ...row }) => ({ ...row, id: token }))
+          .map(({ token, ...row }) => ({ ...row, id: token,current:token===user.sessionDigest }))
       };
     },
     write(user, action, data) {

@@ -31,6 +31,12 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
   }
   if (provider==='carrier' && credentials.service==='telnyx') {
     at('https://api.telnyx.com');
+    if(payload.type==='carrier.voice-command'){
+      if(!['answer','transfer','hangup'].includes(payload.command)||typeof payload.control!=='string'||!payload.control||payload.control.length>2048||typeof payload.commandId!=='string'||!payload.commandId||!Number.isFinite(Date.parse(payload.deadline))||Date.parse(payload.deadline)<Date.parse(context.now||new Date().toISOString()))throw Error('Invalid or expired Telnyx voice command.');
+      if(context.carrierCommandAllowed&&!context.carrierCommandAllowed(payload.call,payload.command))throw Error('Call no longer permits this command.');
+      const body={command_id:payload.commandId};if(payload.command==='transfer'){if(!/^\+1\d{10}$/.test(payload.to||'')||!/^\+1\d{10}$/.test(payload.from||''))throw Error('Telnyx forwarding requires US/Canada phones.');body.to=payload.to;body.from=payload.from;body.client_state=payload.clientState;body.target_leg_client_state=payload.clientState;body.timeout_secs=30;}
+      return {url:'https://api.telnyx.com/v2/calls/'+encodeURIComponent(payload.control)+'/actions/'+payload.command,...json(body),headers:{'Content-Type':'application/json',Authorization:'Bearer '+need('apiKey')},response:'empty'};
+    }
     if (payload.type!=='carrier.search') throw Error('Telnyx currently supports inventory search only. Purchase and call execution are not connected.');
     if (!['US','CA'].includes(payload.country) || !['local','toll-free'].includes(payload.kind)) throw Error('Invalid Telnyx inventory search.');
     if (payload.area && !/^[2-9]\d{2}$/.test(payload.area)) throw Error('Invalid area code.');
@@ -46,7 +52,8 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
   }
   if (provider==='bidding') {
     if (payload.type!=='buyer.bid-request') throw Error('Invalid bidding job.');
-    const buyer=credentials.buyers?.[payload.buyer];
+    const saved=context.buyerConnection?.(payload.buyer);if(saved&&saved.enabled===false)throw Error('Buyer connection is paused.');
+    const buyer=saved||credentials.buyers?.[payload.buyer];
     if (!buyer || !['json','form'].includes(buyer.format || 'json')) throw Error('Configure this buyer bid endpoint and format.');
     const url=new URL(buyer.endpoint || endpoint);
     if (url.protocol!=='https:' || url.username || url.password || url.hash || url.port) throw Error('Use a standard HTTPS buyer endpoint.');
