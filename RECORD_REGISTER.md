@@ -256,3 +256,10 @@ The explicit deferred `portedNumberMonthlyCents` quote is accepted by the owner 
 All 55 automated tests passed. New mocked checks cover wrong carrier number, foreign workspace, exact first-month pricing, first-charge/renewal idempotency, quarantine and private-response omission. No carrier GET, port, purchase, charge, production setting, live verification or CallVane spending occurred. Full parity remains incomplete; native port-out handling, rejected-submission retry UX, advanced voice/media, merchant collections/payouts and the other recorded application gaps remain open.
 
 Carrier number schema: https://developers.telnyx.com/api-reference/phone-number-configurations/retrieve-a-phone-number .
+
+
+## Explicit rejected-port recovery — 2026-12-14
+
+Added owner-confirmed retry only after a definitive rejected carrier submission, a newly reconciled ready draft and a fresh exact fee/number acknowledgement. Each attempt uses a new wallet reservation reference; earlier rejected attempts are retained and shown. Released reservations are never reused. Unknown/submitted/review states cannot enter this retry path. Existing pre-attempt submissions retain their legacy reservation reference through an additive migration. Corrected async port control error handling remains in place.
+
+All 55 automated tests passed, including a mocked HTTP 401 rejection/release, no resend without explicit retry, new attempt/history, interrupted second submission without resend and once-only final capture. No production data/configuration, live verification, carrier request or CallVane spending occurred. Native port-out processing and the other remaining application gaps are still open; full parity is not complete.
