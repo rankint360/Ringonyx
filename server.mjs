@@ -1,3 +1,4 @@
+import {portEligibility} from './port-eligibility.mjs';
 import {messageMedia} from './message-media.mjs';
 import {outboundMessaging} from './outbound-messaging.mjs';
 import {stripePlans} from './stripe-plans.mjs';
@@ -437,6 +438,7 @@ const life = lifecycle(db, { query, run, transaction, required, whole, fail, now
 const numbers = numberWorkflows(db,{query,run,transaction,required,whole,fail,now,shop,deliveries,addSite,
   enable:(site,source)=>enableNumber(db,site,source)});
 const portCases=portWorkbench(db,{query,run,transaction,fail,now});
+const portChecks=portEligibility(db,{query,run,fail,now,configuration:account=>deliveries.telnyxPorting(account)});
 const numberFees=numberBilling(db,{query,run,transaction,fail,now,shop});
 const nativeNumbers=telnyxNumbers(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxNumbers(account),numbers,options:{onPurchase:(account,site,monthly)=>numberFees.enroll(account,site,monthly),onRelease:(account,site)=>numberFees.end(account,site)}});
 const intelligenceJobs=intelligence(db,{query,run,transaction,required,whole,fail,now,deliveries,shop,invoices,life});
@@ -879,6 +881,8 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/wallet-checkout'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);return json({...stripeMoney.read(user.account),requests:shop.read(user.account).requests,wallet:shop.balance(user.account)});}
     if(req.method==='POST'&&pathname==='/api/wallet-checkout/create'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await stripeMoney.checkout(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-hangup'){const result=telnyxCalls.hangup(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='POST'&&['/api/ports/native-draft','/api/ports/native-reconcile'].includes(pathname)){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const payload=await body(req),result=await(pathname.endsWith('native-draft')?portChecks.draft(user,payload):portChecks.reconcile(user,payload));ops.audit(user,pathname);return json(result);}
+    if(pathname==='/api/ports/eligibility'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);if(req.method==='GET')return json(portChecks.read(user,new URL(req.url,'http://localhost').searchParams.get('id')));if(req.method==='POST'){const result=await portChecks.check(user,await body(req));ops.audit(user,pathname);return json(result);}}
     if(pathname==='/api/ports'||pathname.startsWith('/api/ports/')){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const params=new URL(req.url,'http://localhost').searchParams;if(req.method==='GET'){if(pathname==='/api/ports/document')return json(portCases.document(user,params.get('id')));return json(params.has('id')?portCases.detail(user,params.get('id')):portCases.read(user));}if(req.method==='POST'){const result=portCases.write(user,pathname.slice('/api/ports/'.length),await body(req,7100000));ops.audit(user,pathname);return json(result);}}
     if(req.method==='GET'&&pathname==='/api/native-numbers')return json({...nativeNumbers.read(user.account),billing:numberFees.read(user.account)});
     if(req.method==='POST'&&pathname==='/api/native-numbers/submit'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.submit(user,await body(req));ops.audit(user,pathname);return json(result);}

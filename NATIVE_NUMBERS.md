@@ -16,3 +16,12 @@ Provider references:
 - https://developers.telnyx.com/api-reference/phone-number-orders/create-a-number-order
 - https://developers.telnyx.com/docs/numbers/phone-numbers/number-orders
 - https://developers.telnyx.com/api-reference/phone-number-configurations/delete-a-phone-number
+
+
+## Native port eligibility and draft tracking — 2026-12-14
+
+Added owner-only carrier portability checks and native port-in draft creation to the private case workbench. Eligibility snapshots are scoped to the exact number and case revision, expire after 24 hours and have a one-minute repeat limit. Creating a draft requires local readiness, a current portable result and typed number confirmation. A durable pre-request intent prevents repeating an interrupted creation; recovery uses a known provider order ID and GET reconciliation. Exact order reference/number/identity and original credential fingerprint must match. Only sanitized status and requirements indicators are retained; carrier account details/PINs and raw responses are not stored or returned.
+
+Deferred carrier connection opt-in `portingOperations:true`, native Telnyx mode, global delivery switch and exact api.telnyx.com allowance are required. No configuration was changed or actual carrier request made. Draft creation does not submit a transfer, send documents, confirm legal authority, provision a number, change routing or charge the wallet. Carrier-reported ported status is tracking evidence only. Native document fulfilment/confirmation, signed transfer lifecycle, ownership/enrolment and port-out processing remain application work. Full parity remains incomplete.
+
+All 49 automated tests passed with fictional cases and mocked portability/order responses, including unknown-creation recovery without repeated POST, mismatched numbers, credential changes, scope isolation, snapshot staleness and private-response omission. Configuration and live verification remain deferred. No CallVane changes or spending occurred.
