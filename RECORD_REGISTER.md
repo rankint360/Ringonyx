@@ -209,3 +209,12 @@ Added structured US/Canada holder and service-address submission to a carrier dr
 All 50 automated tests passed with mocked carrier/file operations, including interrupted upload recovery, mismatched hashes, archived-file rejection and private-field omission. Local browser inspection confirmed case, draft, file and holder forms with all native actions disabled while configuration is absent; no browser errors were reported. No production configuration, live verification, actual upload/port/provider request or CallVane spending occurred. Full parity remains incomplete.
 
 Provider API references: https://developers.telnyx.com/api-reference/documents/upload-a-document , https://developers.telnyx.com/api-reference/documents/retrieve-a-document , https://developers.telnyx.com/api-reference/porting-orders/edit-a-porting-order .
+
+
+## Signed port status notices — 2026-12-14
+
+Added owner registration of an existing native order's Ed25519 verification key and the raw-body `/webhooks/telnyx/ports` status-notification endpoint. The retained original key verifies in-flight notifications even while the connection is paused. Order ID and customer reference must match; signature timestamps, duplicate IDs and conflicting replays are checked. Only status/time/event identity and a content fingerprint are retained, without raw payloads or private carrier details. Notifications are visible on the case and request an explicit GET reconciliation. They do not change the last reconciled carrier status, provision numbers, bill funds or infer transfer success. Replacing an existing order key is rejected rather than silently widening trust.
+
+All 51 automated tests passed, including signed fictional late/duplicate/conflicting events, wrong reference, paused configuration and unchanged carrier status after a ported notice. No webhook URL, carrier key, production setting or provider action was configured. Transfer confirmation, final number fulfilment, native port-out, advanced voice/media, merchant collections/payouts and other recorded application differences remain open. Full parity is not complete. No CallVane spending or changes occurred.
+
+Source schema: https://developers.telnyx.com/docs/numbers/porting/port-in-notifications .
