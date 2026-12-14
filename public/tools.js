@@ -18,6 +18,7 @@ export async function renderTools({request,escape:e,money,session,form,field,sel
   root.innerHTML='<h1>Workspace tools</h1><nav class="settings-tabs">'+
     [['commerce','Plan and wallet'],['invoices','Invoice lifecycle'],['recordings','Recordings'],['delivery','Apps and delivery'],['routing','Advanced routing'],['numbers','Number management'],['intelligence','Conversation and caller data'],['auctions','Buyer auctions']].map(([key,label])=>
       '<a href="/workspace-tools?tab='+key+'" class="'+(tab===key?'active':'')+'">'+label+'</a>').join('')+'</nav>';
+  if(tab==='commerce'&&!data.commerce.restricted)root.innerHTML+='<p><a href="/settings/subscription">Recurring plan subscription checkout</a> · <a href="/payments">Wallet deposit checkout</a></p>';
   if(tab==='commerce'&&data.commerce.restricted){root.innerHTML+='<p>Plan and wallet controls are restricted to the workspace owner.</p>';return true;}
   if (tab==='auctions') {
     root.innerHTML+=(session.role!=='viewer'?form('Open a timed auction','workspace-tools/auction/open',

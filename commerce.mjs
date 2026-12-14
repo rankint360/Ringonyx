@@ -40,10 +40,12 @@ export function commerce(db, { query, run, transaction, fail, required, whole, n
       created TEXT NOT NULL
     );
   `);
+  const nativeBinding=account=>query("SELECT name FROM sqlite_master WHERE type='table' AND name='stripe_plan_bindings'").length?query('SELECT * FROM stripe_plan_bindings WHERE account=?',account)[0]:null;
   function state(account) {
     const record = query('SELECT * FROM subscriptions WHERE account=?', account)[0];
     const cycle=query('SELECT ends FROM subscription_cycles WHERE account=?',account)[0];
     if (record) record.cycle_end=cycle?.ends ?? null;
+    if(record?.status==='active'&&cycle?.ends<=now()&&nativeBinding(account)?.activated){run("UPDATE subscriptions SET status='expired',updated=? WHERE account=?",now(),account);record.status='expired';}
     if (record?.status==='canceling' && cycle?.ends<=now()) {
       run("UPDATE subscriptions SET status='canceled',updated=? WHERE account=?",now(),account);
       record.status='canceled';
@@ -107,6 +109,7 @@ export function commerce(db, { query, run, transaction, fail, required, whole, n
       if (user.role !== 'owner') fail('Workspace owner access required.', 403);
       const account = user.account;
       if (action==='cancel') {
+        if(nativeBinding(account)?.state&&nativeBinding(account).state!=='ended')fail('Cancel the recurring subscription through the subscription billing page.',409);
         const record=state(account);
         if (record.status==='legacy') fail('No managed subscription to cancel.',409);
         const next=record.status==='active' ? 'canceling':'canceled';
@@ -167,6 +170,7 @@ export function commerce(db, { query, run, transaction, fail, required, whole, n
       return transaction(() => {
         const [request] = query('SELECT * FROM commerce_requests WHERE id=?',requestId);
         if (!request) fail('Unknown payment request.',404);
+        const binding=nativeBinding(request.account);if(request.kind==='subscription'&&binding&&binding.state!=='ended'&&binding.request!==request.id)fail('This plan is managed by a recurring Stripe subscription.',409);
         const [prior] = query('SELECT request FROM settlement_receipts WHERE id=?',receipt);
         if (prior && prior.request !== requestId) fail('Receipt already used.',409);
         if (request.state === 'settled') return { settled: true };
@@ -218,6 +222,7 @@ export function commerce(db, { query, run, transaction, fail, required, whole, n
       });
     },
     renew(account) {
+      const binding=nativeBinding(account);if(binding&&binding.state!=='ended')return {due:false,managed:'stripe'};
       const record=state(account);
       if (record.status==='active' && record.cycle_end && record.cycle_end<=now()) {
         return transaction(()=>paymentRequest(account,'subscription','renew:'+record.cycle_end,plans[record.plan].cents,{plan:record.plan}));

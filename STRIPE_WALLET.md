@@ -9,3 +9,5 @@ Deferred platform environment: `RINGONYX_STRIPE_ENABLED=true`, `RINGONYX_STRIPE_
 Checkout requests use stable idempotency keys. Ambiguous attempts older than 23 hours require manual reconciliation. Unmatched early refund evidence expires after 30 days; longer delays require manual investigation. Pending refund retries retain their original identity. No saved cards, off-session charging, subscriptions, Connect accounts, buyer invoice collection, publisher payouts, chargeback processing or automatic dispute handling are implemented by this module.
 
 API requests pin Stripe version `2026-11-18.endive`. Source references: https://docs.stripe.com/api/checkout/sessions/create and https://docs.stripe.com/events/manage-webhook-endpoints . Tests mock all outbound requests; real merchant/payment behavior remains unverified.
+
+Recurring platform plan subscriptions are now implemented separately in STRIPE_SUBSCRIPTIONS.md. Wallet deposits and plan payments remain independent ledgers; plan payments do not fund wallets.
