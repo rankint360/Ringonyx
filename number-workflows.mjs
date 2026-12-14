@@ -52,6 +52,7 @@ export function numberWorkflows(db,{query,run,transaction,required,whole,fail,no
         const id=required(data.id,'request');
         const [existing]=query('SELECT state FROM carrier_requests WHERE id=? AND account=?',id,account);
         if (!existing) fail('Unknown request.',404);
+        if(query("SELECT name FROM sqlite_master WHERE type='table' AND name='telnyx_number_operations'").length&&query('SELECT request FROM telnyx_number_operations WHERE request=?',id).length)fail('Submitted native operations require provider reconciliation.',409);
         if (existing.state==='canceled') return {canceled:true};
         if (existing.state!=='queued') fail('Only unsubmitted requests can be canceled.',409);
         const [job]=query("SELECT id,state FROM delivery_jobs WHERE account=? AND provider='carrier' AND reference=?",account,id);
@@ -137,10 +138,10 @@ export function numberWorkflows(db,{query,run,transaction,required,whole,fail,no
           }
         } else if (request.kind==='purchase') {
           const site=addSite(request.account,{name:payload.name,number:payload.number});
-          enable(site.id,'Number purchase');
+          if(data.carrier!=='telnyx')enable(site.id,'Number purchase');
           shop.capture(request.account,request.id,'number-activation');
           run('INSERT INTO purchased_numbers VALUES (?,?,?)',request.id,site.id,required(data.providerReference,'provider reference'));
-          run('INSERT INTO number_management (site,monthly_cents) VALUES (?,?) ON CONFLICT(site) DO UPDATE SET monthly_cents=excluded.monthly_cents',site.id,payload.monthly);
+          run('INSERT INTO number_management (site,monthly_cents,quarantined) VALUES (?,?,?) ON CONFLICT(site) DO UPDATE SET monthly_cents=excluded.monthly_cents,quarantined=excluded.quarantined',site.id,payload.monthly,Number(data.carrier==='telnyx'));
         } else if (request.kind==='port') {
           const site=query('SELECT id FROM sites WHERE number=? AND account=?',payload.number,request.account)[0] ||
             addSite(request.account,{name:payload.business,number:payload.number});

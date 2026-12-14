@@ -77,6 +77,7 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
   }
   return {
     providers, enqueue, nativeProviders,
+    telnyxNumbers(account){const row=query("SELECT c.secret,c.enabled,COALESCE(m.mode,'gateway') AS mode FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider WHERE c.account=? AND c.provider='carrier'",account)[0];if(!row?.enabled||row.mode!=='native'||!row.secret)return null;let c;try{c=JSON.parse(decrypt(row.secret));}catch{return null;}return c.service==='telnyx'&&c.numberOperations===true&&typeof c.apiKey==='string'&&c.apiKey?{apiKey:c.apiKey,connectionId:c.connectionId,messagingProfileId:c.messagingProfileId}:null;},
     telnyxVoice(account){const row=query("SELECT c.secret,c.enabled,COALESCE(m.mode,'gateway') AS mode FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider WHERE c.account=? AND c.provider='carrier'",account)[0];if(!row?.enabled||row.mode!=='native'||!row.secret)return null;let c;try{c=JSON.parse(decrypt(row.secret));}catch{return null;}return c.service==='telnyx'&&c.inboundVoice===true&&typeof c.publicKey==='string'&&typeof c.connectionId==='string'&&c.connectionId?{publicKey:c.publicKey,connectionId:c.connectionId}:null;},
     telnyxInbound(account){const row=query("SELECT c.secret,c.enabled,COALESCE(m.mode,'gateway') AS mode FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider WHERE c.account=? AND c.provider='carrier'",account)[0];if(!row?.enabled||row.mode!=='native'||!row.secret)return null;let c;try{c=JSON.parse(decrypt(row.secret));}catch{return null;}return c.service==='telnyx'&&c.inboundMessaging===true&&typeof c.publicKey==='string'&&typeof c.messagingProfileId==='string'&&c.messagingProfileId?{publicKey:c.publicKey,messagingProfileId:c.messagingProfileId}:null;},
 
@@ -143,6 +144,7 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
         const [job] = query('SELECT state,provider,reference FROM delivery_jobs WHERE id=? AND account=?',id,account);
         if (!job) fail('Unknown delivery job.',404);
         if (['sending','delivered'].includes(job.state)) fail('This job cannot be changed.',409);
+        if(action==='retry'&&job.provider==='carrier'&&query("SELECT name FROM sqlite_master WHERE type='table' AND name='telnyx_number_operations'").length&&query('SELECT request FROM telnyx_number_operations WHERE request=?',job.reference).length)fail('Native number submissions cannot be retried as generic delivery jobs.',409);
         if (action==='retry' && job.provider==='carrier' &&
             query("SELECT id FROM carrier_requests WHERE id=? AND state='canceled'",job.reference).length) {
           fail('Create a new carrier request after cancellation.',409);

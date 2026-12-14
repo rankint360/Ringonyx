@@ -1,3 +1,6 @@
+import {numberBilling} from './number-billing.mjs';
+import {portWorkbench} from './port-workbench.mjs';
+import {telnyxNumbers} from './telnyx-numbers.mjs';
 import {reportPaging} from './report-paging.mjs';
 import {stripeWallet} from './stripe-wallet.mjs';
 import {telnyxVoice} from './telnyx-voice.mjs';
@@ -118,7 +121,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -429,6 +432,9 @@ const flowPlans=flows(db,{query,run,transaction,fail,required,now,workbench});
 const life = lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries,scheduled:(account,kind,party)=>scheduleJobs.enabled(account,kind,party) });
 const numbers = numberWorkflows(db,{query,run,transaction,required,whole,fail,now,shop,deliveries,addSite,
   enable:(site,source)=>enableNumber(db,site,source)});
+const portCases=portWorkbench(db,{query,run,transaction,fail,now});
+const numberFees=numberBilling(db,{query,run,transaction,fail,now,shop});
+const nativeNumbers=telnyxNumbers(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxNumbers(account),numbers,options:{onPurchase:(account,site,monthly)=>numberFees.enroll(account,site,monthly),onRelease:(account,site)=>numberFees.end(account,site)}});
 const intelligenceJobs=intelligence(db,{query,run,transaction,required,whole,fail,now,deliveries,shop,invoices,life});
 const financeJobs=financeWorkbench(db,{query,run,transaction,required,fail,now,invoices,exchange,life});
 const applicationJobs=application(db,{query,run,transaction,required,whole,phone,fail,now,write,shop,exchange,invoices,workbench,comms});
@@ -445,7 +451,7 @@ const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices
 if (process.argv[2] === '--maintenance') {
   telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();screeningJobs.expire();
   for (const account of query('SELECT id FROM accounts')) {
-    shop.renew(account.id);
+    shop.renew(account.id);numberFees.run(account.id);
     bidAuctions.expire(account.id);
     life.run(account.id);scheduleJobs.run(account.id);
   }
@@ -467,7 +473,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
       try { telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
-          shop.renew(account.id);
+          shop.renew(account.id);numberFees.run(account.id);
           life.run(account.id);scheduleJobs.run(account.id);
         } catch(error) {
           console.error('Workspace maintenance failed:',account.id,error.message);
@@ -485,7 +491,7 @@ const pageAliases={
   '/dashboard':'/overview','/sites':'/websites','/clients':'/renters','/routing':'/handling',
   '/wallet':'/workspace-tools?tab=commerce',
 
-  '/numbers/buy':'/workspace-tools?tab=numbers','/numbers/port':'/workspace-tools?tab=numbers',
+  '/numbers/buy':'/workspace-tools?tab=numbers',
 '/disputes':'/invoices?tab=disputes',
   '/settings/account':'/settings','/settings/team':'/settings?tab=team',
   '/settings/security':'/settings?tab=login',
@@ -536,6 +542,10 @@ const assets = {
   '/settings/tracking-pixels': ['index.html','text/html'],
   '/settings/logins': ['index.html','text/html'],
   '/integration-workbench.js': ['integration-workbench.js','text/javascript'],
+  '/numbers/port':['index.html','text/html'],
+  '/port-workbench.js':['port-workbench.js','text/javascript'],
+  '/numbers/native':['index.html','text/html'],
+  '/native-numbers.js':['native-numbers.js','text/javascript'],
   '/live': ['index.html','text/html'],
   '/reports/dial-insights': ['index.html','text/html'],
   '/reports/number-pools': ['index.html','text/html'],
@@ -855,6 +865,10 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/wallet-checkout'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);return json({...stripeMoney.read(user.account),requests:shop.read(user.account).requests,wallet:shop.balance(user.account)});}
     if(req.method==='POST'&&pathname==='/api/wallet-checkout/create'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await stripeMoney.checkout(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-hangup'){const result=telnyxCalls.hangup(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(pathname==='/api/ports'||pathname.startsWith('/api/ports/')){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const params=new URL(req.url,'http://localhost').searchParams;if(req.method==='GET'){if(pathname==='/api/ports/document')return json(portCases.document(user,params.get('id')));return json(params.has('id')?portCases.detail(user,params.get('id')):portCases.read(user));}if(req.method==='POST'){const result=portCases.write(user,pathname.slice('/api/ports/'.length),await body(req,7100000));ops.audit(user,pathname);return json(result);}}
+    if(req.method==='GET'&&pathname==='/api/native-numbers')return json({...nativeNumbers.read(user.account),billing:numberFees.read(user.account)});
+    if(req.method==='POST'&&pathname==='/api/native-numbers/submit'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.submit(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='POST'&&pathname==='/api/native-numbers/reconcile'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.reconcile(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/voice/telnyx')return json(telnyxCalls.read(user.account));
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-bind'){const result=telnyxCalls.bind(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-reconcile'){if(user.role!=='owner')fail('Settings access required.',403);return json(telnyxCalls.settle(user.account));}

@@ -54,6 +54,7 @@ export async function renderTools({request,escape:e,money,session,form,field,sel
         field('destination','Destination')+number('budget','Maximum cost in cents',100)+field('reference','Call reference'),'Reserve cost and queue call')+
       form('Forward incoming texts','workspace-tools/numbers/sms-forwarding',select('site','Number',sites,'id','number')+
         '<label>Forward destination (blank disables)<input name="destination"></label>','Save SMS forwarding')+'</div>':'')+
+      '<p><a href="/numbers/native">Native Telnyx purchase and release reconciliation</a></p>'+
       panel('Available inventory',table(['Number','Location','Monthly','Activation','Expires'],data.numbers.offers.map(row=>
         [e(row.number),e(row.location),money(row.monthly),money(row.activation),e(row.expires)])))+
       (owner?form('Purchase a quoted number','workspace-tools/numbers/purchase',
