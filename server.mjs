@@ -1,3 +1,4 @@
+import {ruleAuctions} from './rule-auctions.mjs';
 import {carrierPrompts} from './carrier-prompts.mjs';
 import {flowExperiments} from './flow-experiments.mjs';
 import {remoteRiskFeed} from './remote-risk-feed.mjs';
@@ -550,7 +551,9 @@ const portOutJobs=portOut(db,{query,run,transaction,fail,now,configuration:accou
 const intelligenceJobs=intelligence(db,{query,run,transaction,required,whole,fail,now,deliveries,shop,invoices,life});
 const financeJobs=financeWorkbench(db,{query,run,transaction,required,fail,now,invoices,exchange,life});
 const applicationJobs=application(db,{query,run,transaction,required,whole,phone,fail,now,write,shop,exchange,invoices,workbench,comms});
-const bidAuctions=auctions(db,{query,run,transaction,required,whole,fail,now,deliveries,exchange});
+let ruleBidJobs;
+const bidAuctions=auctions(db,{query,run,transaction,required,whole,fail,now,deliveries,exchange,canAcceptBid:(account,id,buyer)=>ruleBidJobs?.eligible(account,id,buyer)??true,onAward:(account,id)=>ruleBidJobs?.complete(account,id)});
+ruleBidJobs=ruleAuctions(db,{query,run,transaction,fail,now,auctions:bidAuctions,preview:previewRouting});
 const merchantMoney=merchantPayments(db,{query,run,transaction,fail,now,finance:financeJobs,invoices,exchange,options:{onDispute:(owner,value,event)=>merchantCases.notice(owner,value,event),enabled:process.env.RINGONYX_STRIPE_CONNECT_ENABLED,apiKey:process.env.RINGONYX_STRIPE_SECRET_KEY,webhookSecret:process.env.RINGONYX_STRIPE_CONNECT_WEBHOOK_SECRET,origin:process.env.RINGONYX_APP_ORIGIN||'https://app.ringonyx.com',live:process.env.RINGONYX_STRIPE_LIVE==='true'}});
 const merchantAuth=merchantOAuth(db,{query,run,transaction,fail,now,bind:(user,account)=>merchantMoney.bindOAuth(user,account),options:{enabled:process.env.RINGONYX_STRIPE_CONNECT_ENABLED,apiKey:process.env.RINGONYX_STRIPE_SECRET_KEY,webhookSecret:process.env.RINGONYX_STRIPE_CONNECT_WEBHOOK_SECRET,origin:process.env.RINGONYX_APP_ORIGIN||'https://app.ringonyx.com',clientId:process.env.RINGONYX_STRIPE_CONNECT_CLIENT_ID,live:process.env.RINGONYX_STRIPE_LIVE==='true'}});
 const evidenceFiles=merchantEvidenceFiles(db,{query,run,transaction,fail,now,source:(account,id)=>uploadFiles.file(account,id),merchant:user=>merchantMoney.read(user).merchant,request:(...args)=>merchantMoney.requestEvidenceFile(...args)});
@@ -1090,6 +1093,11 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/customer-schedules')return json(scheduleJobs.read(user.account));
     if(req.method==='POST'&&pathname==='/api/customer-schedules'){const result=scheduleJobs.save(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/customer-schedules/run'){if(user.role!=='owner')fail('Financial access required.',403);const result=scheduleJobs.run(user.account);ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/rule-auctions/options')return json({offers:query('SELECT id,name,payout FROM publisher_offers WHERE account=? ORDER BY name',user.account)});
+    if(req.method==='GET'&&pathname==='/api/rule-auctions/evidence')return json(ruleBidJobs.read(user.account,new URL(req.url,'http://localhost').searchParams.get('auction')));
+    if(req.method==='POST'&&pathname==='/api/routing-rules/auction'){const result=ruleBidJobs.open(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/routing-rules/versions')return json(rulePlans.versions(user.account,Object.fromEntries(new URL(req.url,'http://localhost').searchParams)));
+    if(req.method==='GET'&&pathname==='/api/routing-rules/version')return json(rulePlans.version(user.account,Object.fromEntries(new URL(req.url,'http://localhost').searchParams)));
     if(req.method==='GET'&&pathname==='/api/routing-rules')return json(rulePlans.read(user.account));
     if(req.method==='POST'&&pathname.startsWith('/api/routing-rules/')){const result=rulePlans.write(user,pathname.slice('/api/routing-rules/'.length),await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/routing-workbench')return json(workbench.read(user.account));
