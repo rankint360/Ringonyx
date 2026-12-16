@@ -1,6 +1,6 @@
 # Application continuation — 2026-12-13
 
-Current checkpoint: 2026-12-15 — 66 tests pass. Screening gateway/cache, platform feed versions, signed Twilio sequential renter routing/acceptance and native Google Ads/Meta uploads have application code. CALLVANE_PARITY.md is the current remaining-work register; older dated entries below are historical and superseded where noted.
+Current checkpoint: 2026-12-15 — 68 tests pass. Screening gateway/cache, platform feed versions, signed Twilio sequential renter routing/acceptance, native Google Ads/Meta uploads and Salesforce lead delivery have application code. CALLVANE_PARITY.md is the current remaining-work register; older dated entries below are historical and superseded where noted.
 
 This is an application checkpoint, not a statement that every CallVane capability is complete. The current page-by-page differences remain in [CALLVANE_PARITY.md](CALLVANE_PARITY.md).
 
@@ -308,3 +308,12 @@ All 66 automated tests passed. Tests cover authoritative carrier identity, conse
 Audited the new screening controls against workspace role projection. Added explicit server-side workspace-owner guards for gateway missing-evidence policy and platform-feed participation; projected internal owner roles used by workspace admins no longer satisfy these checks. The gateway-policy form uses workspaceRole precedence so admin/finance overlays do not expose an owner form. Other permitted setup work and read access are preserved.
 
 All 66 automated tests passed. Extended signed-in role tests verify admin, manager, analyst, finance and publisher-manager accounts receive HTTP 403 for both policies while the actual owner succeeds. Gateway/feed regression tests also passed. No user roles, production settings, external requests or CallVane data/spending changed.
+
+
+## Native Salesforce lead delivery and admin transport controls — 2026-12-15
+
+Added modern Salesforce Lead upserts through a configured unique external-ID field, explicit contact-sharing permission and existing encrypted native transport. Owned form contacts are re-read from the database; delivery events require actual local delivery records. First-time answered signed-carrier callers receive a durable workspace-scoped admission and stable caller digest identity. Repeat/anonymous/simulator calls do not create extra first-caller jobs. Configuration supplies unknown-caller name/Company mappings; form messages are omitted unless separately enabled. Stable upsert identities preserve retries after uncertain responses and avoid capture/delivery duplicates for one lead.
+
+Modern provider success/record/error/created fields must confirm the upsert before a workspace-scoped receipt is stored. `/settings/crm-delivery` shows confirmed records and job status without raw contacts or secrets. The administrator integration form now explicitly selects native versus signed-gateway transport and displays saved connection metadata; previously its missing transport input prevented native setup there. No credentials or connection settings were saved. CRM_DELIVERY.md documents scope, contracts and deferred setup.
+
+All 68 automated tests passed, including native payload/consent/endpoint validation, authoritative contact data, lost-response retry identity, scoped receipts, a signed carrier-versus-simulator/first-repeat admission check and form queueing. Local browser checks confirmed CRM status and admin transport/state controls without errors. Provider HTTP was mocked; no CRM write, production configuration, live verification or CallVane action/spending occurred. OAuth refresh, two-way CRM sync, broader field mappings, cross-channel merging and HubSpot call engagements remain separate application work. Full parity remains incomplete.

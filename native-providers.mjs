@@ -1,3 +1,4 @@
+import {salesforceRequest,salesforceResult} from './crm-delivery.mjs';
 import {adRequest,adResult} from './ad-conversions.mjs';
 import * as webpush from 'web-push';
 // Native transports stay behind the delivery switch, encrypted credentials and host allowlist.
@@ -12,8 +13,9 @@ export async function readProviderJSON(response) {
   try {return JSON.parse(Buffer.concat(chunks).toString('utf8'));}
   catch {throw Error('Provider returned invalid JSON.');}
 }
-export const nativeProviders = ['email','slack','carrier','caller-lookup','hubspot','lead-delivery','ai','transcription','bidding','pixels','push','screening','google-ads','meta'];
+export const nativeProviders = ['email','slack','carrier','caller-lookup','hubspot','lead-delivery','ai','transcription','bidding','pixels','push','screening','google-ads','meta','salesforce'];
 export function nativeRequest(provider, endpoint, credentials, payload, context={}) {
+  if(provider==='salesforce')return salesforceRequest(endpoint,credentials,payload,context);
   if(['google-ads','meta'].includes(provider))return adRequest(provider,endpoint,credentials,payload,context);
   const need = name => {
     if (typeof credentials[name] !== 'string' || !credentials[name]) throw Error('Missing native credential field '+name+'.');
@@ -181,6 +183,7 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
 }
 
 export function nativeResult(request, body, payload, credentials) {
+  if(request.result==='salesforce-upsert')return salesforceResult(request,body);
   if(['google-ads-conversion','meta-conversion'].includes(request.result))return adResult(request,body);
   if(request.result==='risk-check')return {type:'screening',request:payload.id,result:body};
   if(request.result==='telnyx-sms')return {type:'sms',request:payload.id,message:body.data};

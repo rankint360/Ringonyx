@@ -105,7 +105,7 @@ export async function renderTools({request,escape:e,money,session,form,field,sel
           options('provider','Provider',state.providers)+options('mode','Transport',['gateway','native'])+field('endpoint','HTTPS endpoint','type="url"')+
           '<label>Gateway signing secret or native credentials JSON (leave blank to retain)<input name="secret" type="password" autocomplete="new-password"></label>'+
           options('enabled','Enabled',['false','true']),'Save connection')+
-        '<p><a href="/settings/ad-conversions">Google Ads / Meta conversion receipts</a></p>'+form('Queue an event','workspace-tools/delivery/enqueue',options('provider','Provider',state.providers)+field('reference','Idempotency reference')+
+        '<p><a href="/settings/ad-conversions">Google Ads / Meta conversion receipts</a> · <a href="/settings/crm-delivery">Salesforce lead delivery</a></p>'+form('Queue an event','workspace-tools/delivery/enqueue',options('provider','Provider',state.providers)+field('reference','Idempotency reference')+
           '<label>JSON payload<textarea name="payload" required>{"type":"ringonyx.test"}</textarea></label>','Queue delivery')+
         form('Retry a delivery','workspace-tools/delivery/retry',select('id','Job',state.jobs.filter(row=>!['delivered','sending'].includes(row.state)),'id','reference'),'Retry')+
         form('Cancel a delivery','workspace-tools/delivery/cancel',select('id','Job',state.jobs.filter(row=>!['delivered','sending'].includes(row.state)),'id','reference'),'Cancel')+'</div>':'')+

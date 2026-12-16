@@ -1,3 +1,4 @@
+import {renderCrmDelivery} from './crm-delivery.js';
 import {renderAdConversions} from './ad-conversions.js';
 import {renderPlatformRisk} from './platform-risk.js';
 import {renderWalletCard} from './wallet-card.js';
@@ -298,6 +299,7 @@ async function renderContent() {
   if(await renderBranding({request,escape,session}))return;
   if(await renderPhoneApp({request,escape,session}))return;
   if(await renderWalletCheckout({request,escape,session,money}))return;
+  if(await renderCrmDelivery({request,escape}))return;
   if(await renderAdConversions({request,escape,session}))return;
   if(await renderTelephony({request,escape,session}))return;
   if(await renderCustomerNotifications({request,escape,session}))return;
@@ -345,11 +347,13 @@ async function renderContent() {
       form('Integration configuration','admin',action('integration')+
         select('account','Workspace',data.accounts,'id','name')+
         '<label>Provider<select name="provider">'+data.providers.map(provider=>'<option>'+escape(provider)+'</option>').join('')+'</select></label>'+
+        '<label>Transport<select name="mode" required><option value="">Choose transport</option><option value="gateway">Signed gateway</option><option value="native">Native adapter</option></select></label>'+
         field('endpoint','HTTPS endpoint','type="url"')+
         '<label>Secret (blank retains existing)<input name="secret" type="password" autocomplete="new-password"></label>'+
         '<label>Enabled<select name="enabled"><option value="false">Off</option><option value="true">On</option></select></label>',
         'Save connection')+
       form('Stripe wallet refund','admin',action('stripe-refund')+select('request','Paid deposit',data.stripe.checkouts.filter(c=>c.amount>c.refunded), 'request','request')+field('cents','Refund amount in cents','type="number" min="1" required')+field('reference','Unique refund reference')+'<p>Platform administrator only. This requests a provider refund; wallet accounting changes only after signed provider confirmation. Platform Stripe checkout '+(data.stripe.configured?'configured':'not configured')+'.</p>','Request Stripe refund')+
+      '<section><h2>Saved integration connections</h2><div class="console-table"><table><thead><tr><th>Workspace</th><th>Provider</th><th>Transport</th><th>Enabled</th><th>Secret</th><th>Updated</th></tr></thead><tbody>'+data.connections.map(row=>'<tr><td>'+escape(data.accounts.find(account=>account.id===row.account)?.name||row.account)+'</td><td>'+escape(row.provider)+'</td><td>'+escape(row.mode)+'</td><td>'+(row.enabled?'Enabled':'Paused')+'</td><td>'+(row.hasSecret?'Stored':'Missing')+'</td><td>'+escape(row.updated)+'</td></tr>').join('')+'</tbody></table></div><p>Saved state does not verify credentials or provider health. Secrets are never displayed.</p></section>'+
       '<section><h2>Stripe reconciliation notices</h2>'+data.stripe.issues.map(i=>'<p>'+escape(i.account||'Unknown workspace')+' — '+escape(i.reason)+'</p>').join('')+'</section>'+
       '<section><h2>Server configuration readiness</h2><p>Vault '+(data.configuration.vault?'configured':'missing')+
       ' · Delivery '+(data.configuration.delivery?'enabled':'disabled')+
