@@ -5,6 +5,7 @@ export function capability(path,detail={}){
  if(path==='email-alerts'||path.startsWith('phone-app/')||/^management\/(profile|password|revoke-session|totp-[\w-]+|leave)$/.test(path))return 'personal';
  if(/^management\/(invite|role|remove|cancel-invite)$/.test(path)||path.startsWith('team/'))return 'team';
  if(path==='management/transfer')return 'ownership';
+ if(path.startsWith('wallet-card'))return 'commerce';
  if(path.startsWith('merchant-payments'))return 'commerce';
  if(path==='wallet-checkout/create'||path.startsWith('workspace-tools/commerce/'))return 'commerce';
  if(/^operations\/(key|revoke|signing-key|webhook-preview)$/.test(path))return 'developers';
