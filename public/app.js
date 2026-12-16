@@ -1,3 +1,4 @@
+import {renderCallLog} from './call-log.js';
 import {renderMessageUploads} from './message-uploads.js';
 import {renderCrmDelivery} from './crm-delivery.js';
 import {renderAdConversions} from './ad-conversions.js';
@@ -311,6 +312,7 @@ async function renderContent() {
   if(await renderRoutingRules({request,escape,session}))return;
   if(await renderOperationsPages({request,escape,session,money}))return;
   if(await renderFinancialPages({request,escape,session,money}))return;
+  if(await renderCallLog({request,escape,session,money}))return;
   if(await renderReporting({request,escape,session,money}))return;
   if(await renderApplication({request,escape,session,money}))return;
   if (await renderConsole({ request, escape, money, history, session })) return;

@@ -22,6 +22,7 @@ export function routing(db, { query, run, transaction, required, phone, fail }) 
       payload TEXT NOT NULL, created TEXT NOT NULL
     );
   `);
+  db.exec('CREATE TABLE IF NOT EXISTS site_menu_audio(site TEXT PRIMARY KEY REFERENCES site_menus(site),audio TEXT NOT NULL REFERENCES flow_audio(id));');
   function check(account, site) {
     if (!query('SELECT id FROM sites WHERE id=? AND account=?', site, account).length) fail('Unknown site.', 404);
   }
@@ -45,13 +46,14 @@ export function routing(db, { query, run, transaction, required, phone, fail }) 
         preview.next?.destination ?? null, preview.menuStatus, JSON.stringify(preview.steps));
     },
     menus(account) {
-      return query(`SELECT m.site, m.prompt, o.digit, o.label, o.destination
+      return query(`SELECT m.site, m.prompt,(SELECT audio FROM site_menu_audio a WHERE a.site=m.site) AS audio, o.digit, o.label, o.destination
         FROM site_menus m JOIN sites s ON s.id=m.site JOIN site_menu_options o ON o.site=m.site
         WHERE s.account=? ORDER BY m.site, o.digit`, account);
     },
     saveMenu(account, site, data) {
       check(account, site);
-      const prompt = required(data.prompt, 'menu prompt');
+      const prompt = required(data.prompt, 'menu prompt'),audio=data.audio||'';
+      if(typeof audio!=='string'||audio&&!query("SELECT id FROM flow_audio WHERE id=? AND account=? AND archived=0 AND mime IN ('audio/mpeg','audio/wav')",audio,account).length)fail('Choose an active owned MP3/WAV prompt.');
       if (!Array.isArray(data.options) || !data.options.length || data.options.length > 10) {
         fail('Provide one to ten menu options.');
       }
@@ -66,14 +68,16 @@ export function routing(db, { query, run, transaction, required, phone, fail }) 
       });
       transaction(() => {
         run('INSERT INTO site_menus VALUES (?, ?) ON CONFLICT(site) DO UPDATE SET prompt=excluded.prompt', site, prompt);
+        run('DELETE FROM site_menu_audio WHERE site=?',site);if(audio)run('INSERT INTO site_menu_audio VALUES (?,?)',site,audio);
         run('DELETE FROM site_menu_options WHERE site=?', site);
         for (const option of options) run('INSERT INTO site_menu_options VALUES (?, ?, ?, ?)', site, ...option);
         run('INSERT INTO routing_revisions VALUES (?,?,?,?,?)',randomUUID(),site,'menu',JSON.stringify({
-          prompt,options:options.map(([digit,label,destination])=>({digit,label,destination}))
+          prompt,audio,options:options.map(([digit,label,destination])=>({digit,label,destination}))
         }),new Date().toISOString());
       });
       return { site, prompt };
     },
+    saveMenuAudio(account,site,audio){check(account,site);const current=query('SELECT prompt FROM site_menus WHERE site=?',site)[0];if(!current)fail('Create a keypad menu first.',409);return this.saveMenu(account,site,{prompt:current.prompt,audio,options:query('SELECT digit,label,destination FROM site_menu_options WHERE site=? ORDER BY digit',site)});},
     list(account) {
       return query(`SELECT r.* FROM site_routes r JOIN sites s ON s.id=r.site
         WHERE s.account=? ORDER BY r.site, r.position`, account);

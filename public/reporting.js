@@ -3,6 +3,7 @@ import {businessDay} from './dates.js';import {dimensions,safeCSV} from './repor
 export async function renderReporting({request,escape:e,session,money}){
  if(!['/reports','/settings/activity'].includes(location.pathname))return false;
  const root=document.getElementById('dashboard'),status=document.getElementById('status'),settings=await request('management'),timezone=settings.business.timezone;
+ settings.reportViews=settings.reportViews.filter(v=>v.config?.kind!=='call-log');
  const table=(headers,rows)=>'<div class="console-table"><table><thead><tr>'+headers.map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!rows.length?'<div class="console-empty">No matching records.</div>':'')+'</div>';
  const download=(rows,name)=>{const url=URL.createObjectURL(new Blob([safeCSV(rows)],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url);};
  if(location.pathname==='/settings/activity'){

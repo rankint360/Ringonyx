@@ -1,3 +1,4 @@
+import {carrierPrompts} from './carrier-prompts.mjs';
 import {flowExperiments} from './flow-experiments.mjs';
 import {remoteRiskFeed} from './remote-risk-feed.mjs';
 import {telnyxLegEvents} from './telnyx-leg-events.mjs';
@@ -154,7 +155,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/flow-experiments.js','/message-uploads.js','/crm-delivery.js','/ad-conversions.js','/ai-insights.js','/platform-risk.js','/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js','/wallet-card.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/call-log.js','/flow-experiments.js','/message-uploads.js','/crm-delivery.js','/ad-conversions.js','/ai-insights.js','/platform-risk.js','/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js','/wallet-card.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -408,7 +409,8 @@ function complete(id, data, account) {
   return {cents,...(buyerSettlement?{buyerCents:buyerSettlement.revenue}:{})};
 }
 const twilioRoutes=twilioSequential(db,{query,run,transaction,fail,now,complete,
- menuPlan:site=>{if(process.env.RINGONYX_TWILIO_MENUS_ENABLED!=='true')return null;const saved=query('SELECT prompt FROM site_menus WHERE site=?',site.id)[0];return saved?{prompt:saved.prompt,options:query('SELECT digit,label,destination FROM site_menu_options WHERE site=? ORDER BY digit',site.id)}:null;},
+ menuPlan:site=>{if(process.env.RINGONYX_TWILIO_MENUS_ENABLED!=='true')return null;const saved=query('SELECT prompt FROM site_menus WHERE site=?',site.id)[0];return saved?{prompt:saved.prompt,audio:query('SELECT audio FROM site_menu_audio WHERE site=?',site.id)[0]?.audio||'',options:query('SELECT digit,label,destination FROM site_menu_options WHERE site=? ORDER BY digit',site.id)}:null;},
+ menuAudio:(session,audio)=>promptLinks.mint(session,audio),
  recordingNotice:site=>process.env.RINGONYX_TWILIO_RECORDING_ENABLED==='true'?query('SELECT disclosure FROM recording_settings WHERE site=? AND enabled=1',site.id)[0]?.disclosure??null:null,
  recordingAllowed:session=>process.env.RINGONYX_TWILIO_RECORDING_ENABLED==='true'&&query('SELECT disclosure FROM recording_settings WHERE site=? AND enabled=1',session.site)[0]?.disclosure===session.recording_disclosure,
  onRecording:(token,params)=>twilioMedia.receive(token,params),
@@ -530,6 +532,7 @@ const remoteFeedJobs=remoteRiskFeed(db,{query,run,transaction,fail,now,authorize
 const screeningJobs=screening(db,{query,run,transaction,fail,required,now,provider:riskJobs,feed:riskFeedJobs});
 const rulePlans=routingRules(db,{query,run,transaction,fail,now,workbench});
 const flowPlans=flows(db,{query,run,transaction,fail,required,now,workbench});
+const promptLinks=carrierPrompts(db,{query,run,fail,now,enabled:()=>process.env.RINGONYX_TWILIO_PROMPTS_ENABLED==='true'});
 const life = lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries,scheduled:(account,kind,party)=>scheduleJobs.enabled(account,kind,party) });
 const twilioMedia=twilioRecordings(db,{query,run,transaction,fail,now,life,configuration:()=>process.env.TWILIO_ACCOUNT_SID&&process.env.TWILIO_AUTH_TOKEN?{sid:process.env.TWILIO_ACCOUNT_SID,token:process.env.TWILIO_AUTH_TOKEN}:null});
 const importedAudio=recordingImports(db,{query,run,transaction,fail,now,life,authorize:(account,id,url)=>deliveries.recordingLogin(account,id,url)});
@@ -573,7 +576,7 @@ const attachmentForwards=attachmentForwarding(db,{query,run,transaction,fail,now
 const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account),onInbound:id=>outboundTexts.inbound(id),onMedia:(id,account,media)=>mediaFiles.register(id,account,media)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
-  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();merchantAuth.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();uploadFiles.expire();twilioMedia.expire();twilioRoutes.expire();importedAudio.expire();
+  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();merchantAuth.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();uploadFiles.expire();twilioMedia.expire();twilioRoutes.expire();importedAudio.expire();promptLinks.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);numberFees.run(account.id);
     bidAuctions.expire(account.id);
@@ -596,7 +599,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
-      historyImports.expire();auditStore.expire();migrations.expire();merchantAuth.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();uploadFiles.expire();twilioMedia.expire();twilioRoutes.expire();importedAudio.expire();
+      historyImports.expire();auditStore.expire();migrations.expire();merchantAuth.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();uploadFiles.expire();twilioMedia.expire();twilioRoutes.expire();importedAudio.expire();promptLinks.expire();
       try { telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
@@ -726,6 +729,7 @@ const assets = {
   '/messages/media':['index.html','text/html'],
   '/platform-risk.js':['platform-risk.js','text/javascript'],
   '/flow-experiments.js':['flow-experiments.js','text/javascript'],
+  '/call-log.js':['call-log.js','text/javascript'],
   '/message-media.js':['message-media.js','text/javascript'],
   '/messages/outbox':['index.html','text/html'],
   '/outbound-messaging.js':['outbound-messaging.js','text/javascript'],
@@ -797,6 +801,7 @@ const server = createServer(async (req, res) => {
       for(const [key,value] of new URL(req.url,'http://localhost').searchParams)if(!target.searchParams.has(key))target.searchParams.append(key,value);
       res.writeHead(302,{Location:target.pathname+target.search});return res.end();
     }
+    const carrierMedia=/^\/voice-media\/([\w-]{43})$/.exec(pathname);if(carrierMedia&&['GET','HEAD'].includes(req.method)){const file=promptLinks.serve(carrierMedia[1],req.headers.host);res.writeHead(200,{'Content-Type':file.mime,'Content-Length':file.bytes.length,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"});return res.end(req.method==='HEAD'?undefined:file.bytes);}
     if (req.method === 'POST' && ['/webhooks/ringonyx/payment','/webhooks/ringonyx/events'].includes(pathname)) {
       const secret = process.env.RINGONYX_PAYMENT_EVENT_SECRET;
       if (!secret) fail('Payment events are not configured.',503);
@@ -1333,6 +1338,7 @@ const server = createServer(async (req, res) => {
       fail('Method not allowed.', 405);
     }
     if (req.method === 'GET' && pathname === '/api/routing') return json(routingPlans.list(user.account));
+    if(req.method==='POST'&&pathname==='/api/routing/menu-audio'){const data=await body(req);return json(routingPlans.saveMenuAudio(user.account,required(data.site,'site'),data.audio));}
     if (pathname === '/api/routing/menu') {
       if (req.method === 'GET') return json(routingPlans.menus(user.account));
       if (req.method === 'POST') {

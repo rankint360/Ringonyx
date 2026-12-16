@@ -77,6 +77,7 @@ export async function renderConsole({ request, escape: e, money, history, sessio
   const dashboard = document.querySelector('#dashboard');
   const [calls, sites] = await Promise.all([request('calls'), request('sites')]);
   const settings = await request('management');
+  settings.reportViews=settings.reportViews.filter(v=>v.config?.kind!=='call-log');
   const timezone = settings.business.timezone;
   const overview=path==='/overview'?await request('overview'):null;
   const title = (heading, description) => '<h1>' + heading + '</h1><p class="console-muted">' + description + '</p>';
