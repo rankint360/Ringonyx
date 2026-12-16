@@ -1,3 +1,4 @@
+import {platformRiskFeed} from './platform-risk-feed.mjs';
 import {riskProvider} from './risk-provider.mjs';
 import {releaseBatches} from './release-batches.mjs';
 import {walletAutocharge} from './wallet-autocharge.mjs';
@@ -134,7 +135,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js','/wallet-card.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/platform-risk.js','/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js','/wallet-card.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -443,7 +444,8 @@ const signup = registration(db, {query,run,transaction,required,fail,now,deliver
 const policies = routingPolicies(db, { query, run, required, whole, fail });
 const workbench=routingWorkbench(db,{query,run,transaction,fail,now,routes:routingPlans});
 const riskJobs=riskProvider(db,{query,run,transaction,fail,now,deliveries,configuration:account=>deliveries.riskScreening(account)});
-const screeningJobs=screening(db,{query,run,transaction,fail,required,now,provider:riskJobs});
+const riskFeedJobs=platformRiskFeed(db,{query,run,transaction,fail,now,authorize:isAdmin});
+const screeningJobs=screening(db,{query,run,transaction,fail,required,now,provider:riskJobs,feed:riskFeedJobs});
 const rulePlans=routingRules(db,{query,run,transaction,fail,now,workbench});
 const flowPlans=flows(db,{query,run,transaction,fail,required,now,workbench});
 const life = lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries,scheduled:(account,kind,party)=>scheduleJobs.enabled(account,kind,party) });
@@ -619,6 +621,7 @@ const assets = {
   '/numbers': ['index.html', 'text/html'],
   '/dialer': ['index.html', 'text/html'],
   '/messages/media':['index.html','text/html'],
+  '/platform-risk.js':['platform-risk.js','text/javascript'],
   '/message-media.js':['message-media.js','text/javascript'],
   '/messages/outbox':['index.html','text/html'],
   '/outbound-messaging.js':['outbound-messaging.js','text/javascript'],
@@ -830,6 +833,7 @@ const server = createServer(async (req, res) => {
     if (pathname === '/api/admin') {
       if (!isAdmin(user)) fail('Platform administrator access required.', 403);
       if (req.method === 'GET') return json({
+        riskFeed:riskFeedJobs.read(user),
         stripe:stripeMoney.platform(),
         providers:deliveries.providers,
         connections:query('SELECT account,provider,endpoint,enabled,secret IS NOT NULL AS hasSecret,updated FROM integration_connections ORDER BY account,provider'),
@@ -848,7 +852,8 @@ const server = createServer(async (req, res) => {
         }
       });
       if (req.method !== 'POST') fail('Method not allowed.', 405);
-      const data = await body(req);
+      const data = await body(req,6000000);
+      if(['risk-stage','risk-activate','risk-deactivate'].includes(data.action)){const result=riskFeedJobs[{ 'risk-stage':'stage','risk-activate':'activate','risk-deactivate':'deactivate' }[data.action]](user,data);ops.audit(user,'platform/'+data.action);return json(result);}
       if(data.action==='stripe-refund'){const result=await stripeMoney.refund({...data,cents:whole(data.cents,100000000)});ops.audit(user,'platform/stripe-refund');return json(result);}
       return json(transaction(() => {
         if (data.action === 'integration') {
@@ -976,6 +981,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&pathname.startsWith('/api/application/')){const result=applicationJobs.write(user,pathname.slice('/api/application/'.length),await body(req,2500000));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/screening')return json(screeningJobs.read(user.account));
     if(req.method==='GET'&&pathname==='/api/screening/batch'){const id=new URL(req.url,'http://localhost').searchParams.get('id');return json(screeningJobs.batch(user.account,id));}
+    if(req.method==='POST'&&pathname==='/api/screening/feed-policy'){const result=riskFeedJobs.policy(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&['/api/screening/provider-queue','/api/screening/provider-policy','/api/screening/provider-reconcile'].includes(pathname)){const input=await body(req,100000),result=pathname.endsWith('provider-queue')?riskJobs.queue(user,input,screeningJobs.read(user.account).settings.cache_days):pathname.endsWith('provider-policy')?riskJobs.enforcement(user,input):await riskJobs.reconcile(user,input);ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname.startsWith('/api/screening/')){const result=screeningJobs.write(user,pathname.slice('/api/screening/'.length),await body(req,6000000));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/flows')return json(flowPlans.read(user.account));

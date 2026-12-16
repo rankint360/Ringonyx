@@ -1,3 +1,4 @@
+import {renderPlatformRisk} from './platform-risk.js';
 import {renderWalletCard} from './wallet-card.js';
 import {renderMerchantPayments} from './merchant-payments.js';
 import {renderMessageMedia} from './message-media.js';
@@ -351,6 +352,7 @@ async function renderContent() {
       '<section><h2>Server configuration readiness</h2><p>Vault '+(data.configuration.vault?'configured':'missing')+
       ' · Delivery '+(data.configuration.delivery?'enabled':'disabled')+
       ' · Payment events '+(data.configuration.paymentEvents?'configured':'missing')+'</p></section></div>';
+    renderPlatformRisk({root:document.querySelector('#dashboard'),request,escape,feed:data.riskFeed});
     return;
   }
   if (location.pathname === '/call') {
