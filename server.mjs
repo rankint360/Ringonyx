@@ -1,3 +1,4 @@
+import {twilioLegEvents} from './twilio-leg-events.mjs';
 import {messageTranscoding} from './message-transcoding.mjs';
 import {recordingImports} from './recording-imports.mjs';
 import {attachmentForwarding} from './attachment-forwarding.mjs';
@@ -402,6 +403,7 @@ const twilioRoutes=twilioSequential(db,{query,run,transaction,fail,now,complete,
  recordingNotice:site=>process.env.RINGONYX_TWILIO_RECORDING_ENABLED==='true'?query('SELECT disclosure FROM recording_settings WHERE site=? AND enabled=1',site.id)[0]?.disclosure??null:null,
  recordingAllowed:session=>process.env.RINGONYX_TWILIO_RECORDING_ENABLED==='true'&&query('SELECT disclosure FROM recording_settings WHERE site=? AND enabled=1',session.site)[0]?.disclosure===session.recording_disclosure,
  onRecording:(token,params)=>twilioMedia.receive(token,params),
+ onLegStatus:(token,params)=>legEvents.receive(token,params),
  permit:(session,attempt)=>{
   const planned=JSON.parse(session.plan)[attempt.position];if(planned?.rule&&!query("SELECT id FROM routing_rules WHERE id=? AND account=? AND revision=? AND state='active'",planned.rule,session.account,planned.revision).length)return false;
   if(query("SELECT key FROM platform_settings WHERE key='voice' AND value='paused'").length||query('SELECT site FROM number_management WHERE site=? AND quarantined=1',session.site).length||query('SELECT value FROM caller_lists WHERE account=? AND value=? AND blocked=1',session.account,session.caller).length||screeningJobs.route(session.account,session.site,session.caller)?.blocked)return false;
@@ -442,6 +444,7 @@ const twilioRoutes=twilioSequential(db,{query,run,transaction,fail,now,complete,
   const [step]=workbench.apply(session.account,[{...route,attempted:false}],{caller:session.caller});if(step.attempted)return null;
   if(groupDecision)run('DELETE FROM group_call_details WHERE call=?',session.call);workbench.snapshot(session.account,session.call,route.destination,groupDecision||{steps:[step]});if(route.rule)run('UPDATE routing_rule_calls SET selected=? WHERE call=?',route.destination,session.call);return {timeout:route.timeout||step.targetEvidence?.timeout||25,callerId:step.targetEvidence?.callerId||'tracking',pressOne:Boolean(step.targetEvidence?.pressOne)};
  }});
+const legEvents=twilioLegEvents(db,{query,run,transaction,fail,now});
 const handleVoice = voiceHandler({
   query, run, transaction, arrive, complete, fail, readBody,sequential:twilioRoutes,challenge:(account,site)=>spikeJobs.required(account,site),onChallenge:(account,call,result)=>{spikeJobs.record(account,call,result);if(result==='blocked')exchange.cancelDirect(account,call);ops.audit({account,email:'system:call-protection'},'caller-challenge/'+result);},
   config: { token: process.env.TWILIO_AUTH_TOKEN, sid: process.env.TWILIO_ACCOUNT_SID, base: process.env.RINGONYX_VOICE_ORIGIN }
@@ -1028,6 +1031,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&pathname==='/api/recording-imports/queue'){const result=importedAudio.queue(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/recording-imports/cancel'){const result=importedAudio.cancel(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/recording-imports/retry'){const result=importedAudio.retry(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/voice/twilio-timings')return json(legEvents.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='GET'&&pathname==='/api/voice/twilio-menu')return json(twilioRoutes.menuRead(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='GET'&&pathname==='/api/voice/twilio-recordings')return json(twilioMedia.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='POST'&&pathname==='/api/voice/twilio-recording-fetch')return json(await twilioMedia.retrieve(user,await body(req)));
@@ -1101,7 +1105,7 @@ const server = createServer(async (req, res) => {
       ops.audit(user,pathname);return json(result);
     }
     if(req.method==='GET'&&pathname==='/api/diagnostics'){
-      return json({targets:workbench.status(user.account),
+      return json({nativeAttempts:new URL(req.url,'http://localhost').searchParams.get('carrier')==='true'?legEvents.report(user.account):[],targets:workbench.status(user.account),
         pools:query(`SELECT s.id,s.name,COUNT(p.number) AS numbers,COUNT(l.number) AS leased FROM sites s LEFT JOIN tracking_pool p ON p.site=s.id LEFT JOIN number_leases l ON l.number=p.number AND l.expires>? WHERE s.account=? GROUP BY s.id`,Date.now(),user.account),
         poolEvents:query(`SELECT e.site,e.outcome,e.day,e.count FROM tracking_pool_daily e JOIN sites s ON s.id=e.site WHERE s.account=? ORDER BY e.day DESC LIMIT 2000`,user.account),
         intelligence:intelligenceJobs.read(user.account),
