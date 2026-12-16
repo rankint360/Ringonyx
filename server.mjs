@@ -1,3 +1,4 @@
+import {attachmentForwarding} from './attachment-forwarding.mjs';
 import {messageUploads} from './message-uploads.mjs';
 import {hubspotCallLog} from './hubspot-call-log.mjs';
 import {twilioRecordings} from './twilio-recordings.mjs';
@@ -541,7 +542,8 @@ const buyerLinks=buyerConnections(db,{query,run,fail,now});
 const reportPages=reportPaging(db,{query,fail,localSQL:routes.calls});
 const mediaFiles=messageMedia(db,{query,run,transaction,fail,now});
 const uploadFiles=messageUploads(db,{query,run,transaction,fail,now});
-const outboundTexts=outboundMessaging(db,{query,run,transaction,fail,now,shop,deliveries,configuration:account=>deliveries.telnyxOutbound(account),options:{mediaAllowed:(account,url)=>uploadFiles.approved(account,url)}});
+const outboundTexts=outboundMessaging(db,{query,run,transaction,fail,now,shop,deliveries,configuration:account=>deliveries.telnyxOutbound(account),options:{mediaAllowed:(account,url)=>uploadFiles.approved(account,url),deferForward:message=>attachmentForwards.defer(message),mediaForwardAllowed:(account,row)=>attachmentForwards.allowed(account,row)}});
+const attachmentForwards=attachmentForwarding(db,{query,run,transaction,fail,now,media:mediaFiles,uploads:uploadFiles,messages:outboundTexts,configuration:account=>deliveries.telnyxOutbound(account)});
 const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account),onInbound:id=>outboundTexts.inbound(id),onMedia:(id,account,media)=>mediaFiles.register(id,account,media)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
@@ -551,6 +553,7 @@ if (process.argv[2] === '--maintenance') {
     bidAuctions.expire(account.id);
     life.run(account.id);scheduleJobs.run(account.id);
   }
+  await attachmentForwards.run();
   await walletCards.dispatch();
   console.log(JSON.stringify(await deliveries.dispatch()));
   db.close();
@@ -579,7 +582,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
       try{await walletCards.dispatch();}catch(error){console.error('Automatic wallet charging failed:',error.message);}
       lastMaintenance=Date.now();
     }
-    try { telnyxCalls.settle();await deliveries.dispatch(); } catch(error) {console.error('Delivery worker failed:',error.message);}
+    try { telnyxCalls.settle();await attachmentForwards.run();await deliveries.dispatch(); } catch(error) {console.error('Delivery worker failed:',error.message);}
     await pause(100);
   }
   db.close();
@@ -1030,13 +1033,14 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&pathname.startsWith('/api/migration/')){const action=pathname.slice('/api/migration/'.length),data=await body(req,2100000);if(user.role!=='owner')fail('Settings access required.',403);const result=action==='inspect'?migrations.inspect(data):action==='preview'?migrations.preview(user,data):action==='commit'?migrations.commit(user,data.id):action==='discover'?await migrations.discover(user,data):fail('Unknown migration operation.',404);ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/buyer-connections'){if(user.role!=='owner')fail('Settings access required.',403);return json(buyerLinks.read(user.account));}
     if(req.method==='POST'&&pathname==='/api/buyer-connections'){const result=buyerLinks.save(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/messaging/attachment-forwarding')return json(attachmentForwards.read(user.account));
     if(req.method==='GET'&&pathname==='/api/messaging/uploads')return json(uploadFiles.read(user.account));
     if(req.method==='GET'&&pathname==='/api/messaging/upload-file')return json(uploadFiles.file(user.account,new URL(req.url,'http://localhost').searchParams.get('id')));
     if(req.method==='POST'&&pathname==='/api/messaging/upload'){const result=uploadFiles.upload(user,await body(req,4500000));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/messaging/media')return json(mediaFiles.read(user.account));
     if(req.method==='GET'&&pathname==='/api/messaging/media-file')return json(mediaFiles.file(user.account,new URL(req.url,'http://localhost').searchParams.get('id')));
     if(req.method==='GET'&&pathname==='/api/messaging/outbound')return json(outboundTexts.read(user.account));
-    if(req.method==='POST'&&pathname.startsWith('/api/messaging/')){const action=pathname.slice('/api/messaging/'.length),data=await body(req);let result;if(action==='upload-share')result=uploadFiles.share(user,data);else if(action==='upload-revoke')result=uploadFiles.revoke(user,data);else if(action==='upload-delete')result=uploadFiles.remove(user,data);else if(action==='quote')result=outboundTexts.quote(user,data);else if(action==='send')result=outboundTexts.queue(user,data);else if(action==='cancel')result=outboundTexts.cancel(user,data);else if(action==='reconcile')result=await outboundTexts.reconcile(user,data);else if(action==='retry-forward')result=outboundTexts.retryForward(user,data);else if(action==='media-fetch')result=await mediaFiles.retrieve(user,data);else if(action==='media-retention')result=mediaFiles.retention(user,data);else fail('Unknown messaging operation.',404);ops.audit(user,pathname);return json(result);}
+    if(req.method==='POST'&&pathname.startsWith('/api/messaging/')){const action=pathname.slice('/api/messaging/'.length),data=await body(req);let result;if(action==='attachment-forward-policy'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);result=attachmentForwards.save(user,data);}else if(action==='attachment-forward-retry')result=attachmentForwards.retry(user,data);else if(action==='upload-share')result=uploadFiles.share(user,data);else if(action==='upload-revoke')result=uploadFiles.revoke(user,data);else if(action==='upload-delete')result=uploadFiles.remove(user,data);else if(action==='quote')result=outboundTexts.quote(user,data);else if(action==='send')result=outboundTexts.queue(user,data);else if(action==='cancel')result=outboundTexts.cancel(user,data);else if(action==='reconcile')result=await outboundTexts.reconcile(user,data);else if(action==='retry-forward')result=outboundTexts.retryForward(user,data);else if(action==='media-fetch')result=await mediaFiles.retrieve(user,data);else if(action==='media-retention')result=mediaFiles.retention(user,data);else fail('Unknown messaging operation.',404);ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/messaging-status')return json({telnyxConfigured:Boolean(deliveries.telnyxInbound(user.account)),received:query('SELECT COUNT(*) AS count FROM telnyx_message_receipts WHERE account=?',user.account)[0].count});
     if(req.method==='GET'&&pathname==='/api/customer-schedules')return json(scheduleJobs.read(user.account));
     if(req.method==='POST'&&pathname==='/api/customer-schedules'){const result=scheduleJobs.save(user,await body(req));ops.audit(user,pathname);return json(result);}

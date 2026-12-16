@@ -9,6 +9,7 @@ export function capability(path,detail={}){
  if(path.startsWith('merchant-payments'))return 'commerce';
  if(path==='wallet-checkout/create'||path.startsWith('workspace-tools/commerce/'))return 'commerce';
  if(/^operations\/(key|revoke|signing-key|webhook-preview)$/.test(path))return 'developers';
+ if(path==='messaging/attachment-forward-policy')return 'settings';
  if(path==='messaging/media-retention')return 'settings';
  if(path.startsWith('messaging/'))return 'calls';
  if(path==='voice/twilio-recording-fetch')return 'calls';
