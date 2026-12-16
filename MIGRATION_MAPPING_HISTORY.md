@@ -9,3 +9,9 @@ Offline JSON exports now accept `groups` rows with id, name, members (source tar
 Imports do not attach groups to numbers; imported targets remain paused. Strategies and weights are retained for explicit later review. Existing source fingerprints reject changed imports; unchanged earlier groups are reused without rewriting local edits. No arbitrary provider schema is guessed, source token persisted, external request issued or carrier feature enabled.
 
 Signed-in HTTP coverage traverses 1,005 mappings, verifies captured snapshots, filters, malformed/foreign cursors and complete CSV output, and checks nested group import/replay/cycles/missing references/changed-source conflicts. Remote Ringba pagination/export jobs and flow graph import remain open.
+
+## Explicit flow definitions
+
+Offline exports also accept `flows` rows with id, name and definition. Definition is an object or JSON string using the existing Ringonyx graph schema. Preview runs the shared structural validator with source target/group references; commit resolves them to local owned IDs and creates a versioned flow. Imported flows remain unattached. Source audio, credential and value-list references are rejected and must be configured locally. Webhook/profile nodes retain unexecuted simulation semantics; import never dispatches them. Arbitrary vendor graph schemas are not automatically inferred.
+
+Tests cover menu/group/target reference remapping, replay and unsafe source-audio/unknown-edge rejection. Live graph speech/media/external actions, source pagination/export jobs and automatic vendor-schema interpretation remain open.

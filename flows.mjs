@@ -10,7 +10,7 @@ export function flows(db,{query,run,transaction,fail,required,now,workbench}){
   const own=(table,account,id)=>{const row=query('SELECT * FROM '+table+' WHERE id=? AND account=?',id,account)[0];if(!row)fail('Unknown workspace record.',404);return row;};
   const parse=value=>{if(typeof value!=='string')return value;try{return JSON.parse(value);}catch{fail('Enter a valid flow definition.');}};
   const edge=value=>value||null;
-  function validate(account,input){
+  function validate(account,input,lookup=(table,id)=>own(table,account,id)){
     const value=parse(input);
     if(!value||typeof value!=='object'||!Array.isArray(value.nodes)||!value.nodes.length||value.nodes.length>100)fail('Use one to 100 flow steps.');
     const ids=new Set();
@@ -20,7 +20,7 @@ export function flows(db,{query,run,transaction,fail,required,now,workbench}){
       const n={id:raw.id,type:raw.type,label:required(raw.label,'step label').slice(0,120),next:edge(raw.next)};
       if(['play','menu','question','voicemail','hangup'].includes(n.type)){
         n.text=typeof raw.text==='string'?raw.text.slice(0,2000):'';n.audio=raw.audio||'';
-        if(n.audio){const audio=own('flow_audio',account,n.audio);if(audio.archived)fail('Choose an active audio prompt.');}
+        if(n.audio){const audio=lookup('flow_audio',n.audio);if(audio.archived)fail('Choose an active audio prompt.');}
       }
       if(n.type==='menu'){
         if(!raw.options||typeof raw.options!=='object'||Array.isArray(raw.options)||Object.keys(raw.options).length>12)fail('Use at most twelve keypad choices.');
@@ -36,20 +36,20 @@ export function flows(db,{query,run,transaction,fail,required,now,workbench}){
         n.field=raw.field;n.operator=raw.operator;n.value=typeof raw.value==='string'?raw.value.slice(0,500):'';
         if(!fields.includes(n.field)&&!/^answer\.[a-zA-Z][\w-]{0,49}$/.test(n.field||''))fail('Unsupported branch field.');
         if(!['equals','not-equals','contains','in-list','not-in-list','present'].includes(n.operator))fail('Unsupported branch comparison.');
-        if(n.operator.endsWith('in-list'))own('reusable_lists',account,n.value);
+        if(n.operator.endsWith('in-list'))lookup('reusable_lists',n.value);
         n.yes=edge(raw.yes);n.no=edge(raw.no);
       }
       if(n.type==='split'){
         if(!Array.isArray(raw.paths)||raw.paths.length<2||raw.paths.length>10)fail('Use two to ten split paths.');
         n.paths=raw.paths.map(path=>{if(!Number.isInteger(path.weight)||path.weight<1||path.weight>100||typeof path.next!=='string')fail('Split weights must be from 1 to 100.');return {weight:path.weight,next:path.next};});
       }
-      if(n.type==='group'){own('target_groups',account,raw.group);n.group=raw.group;n.otherwise=edge(raw.otherwise);}
-      if(n.type==='target'){own('reusable_targets',account,raw.target);n.target=raw.target;n.otherwise=edge(raw.otherwise);}
+      if(n.type==='group'){lookup('target_groups',raw.group);n.group=raw.group;n.otherwise=edge(raw.otherwise);}
+      if(n.type==='target'){lookup('reusable_targets',raw.target);n.target=raw.target;n.otherwise=edge(raw.otherwise);}
       if(n.type==='webhook'){
         let url;try{url=new URL(raw.url);}catch{fail('Enter an HTTPS webhook URL.');}
         if(url.protocol!=='https:'||url.username||url.password||url.hash||url.port||url.href.length>2000)fail('Use a standard HTTPS webhook URL.');
         n.url=url.href;n.login=raw.login||'';
-        if(n.login)own('saved_credentials',account,n.login);
+        if(n.login)lookup('saved_credentials',n.login);
       }
       if(n.type==='profile')n.provider='caller-profiles';
       return n;
@@ -108,6 +108,7 @@ export function flows(db,{query,run,transaction,fail,required,now,workbench}){
     return {...(chosenGroup?{group:chosenGroup.group,groupEvidence:chosenGroup.groupEvidence,strategy:chosenGroup.strategy,ringGroup:chosenGroup.ringGroup}:{}),flow:flow.id,revision:flow.version,trace,answers,terminal,steps,next:steps.find(s=>!s.attempted)||null,menuStatus:'flow:'+terminal,prompt:trace.find(s=>s.prompt)?.prompt||null};
   }
   return {
+    validateImport:(account,definition,lookup)=>validate(account,definition,lookup),
     read(account){return {kinds,fields,flows:query('SELECT * FROM call_flows WHERE account=? ORDER BY name',account).map(row=>({...row,sites:query('SELECT site FROM site_flows WHERE flow=?',row.id).map(s=>s.site)})),
       versions:query('SELECT v.id,v.flow,v.created FROM flow_versions v JOIN call_flows f ON f.id=v.flow WHERE f.account=? ORDER BY v.created DESC LIMIT 200',account),
       audio:query('SELECT id,name,mime,length(bytes) AS size,created,archived FROM flow_audio WHERE account=? ORDER BY created DESC',account)};},
