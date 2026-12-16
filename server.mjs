@@ -1,3 +1,4 @@
+import {hubspotCallLog} from './hubspot-call-log.mjs';
 import {twilioRecordings} from './twilio-recordings.mjs';
 import {crmDelivery} from './crm-delivery.mjs';
 import {adConversions,carrierAdIdentity} from './ad-conversions.mjs';
@@ -432,6 +433,7 @@ function queueEvent(account,event) {
     event.type==='lead.captured' ? ['webhook','hubspot','salesforce'] : ['webhook','google-ads','meta','hubspot','salesforce','slack'];
   for(const connection of query("SELECT c.provider,COALESCE(m.mode,'gateway') AS mode FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider WHERE c.account=? AND c.enabled=1",account)){
     if(!targets.includes(connection.provider))continue;
+    if(connection.mode==='native'&&connection.provider==='hubspot'&&event.type==='call.completed'){if(deliveries.hubspotCalls(account))hubspotLogs.queue(account,event);continue;}
     if(connection.mode==='native'&&connection.provider==='salesforce'&&event.type==='call.completed'&&!crmJobs.admit(account,event))continue;
     if(connection.mode==='native'&&['google-ads','meta'].includes(connection.provider)){
       if(event.type!=='call.completed'||event.call?.outcome!=='answered'||!Number.isSafeInteger(event.call.revenueCents)||event.call.revenueCents<=0||!query('SELECT call FROM carrier_calls WHERE call=? UNION SELECT call FROM telnyx_voice_calls WHERE call=?',event.call.id,event.call.id).length)continue;
@@ -461,6 +463,7 @@ const permissions=workspaceRoles(db,{query,run,fail});
 const manager = management(db, { query, run, transaction, required, fail, now });
 const shop = commerce(db, { query, run, transaction, required, whole, fail, now });
 const deliveries = delivery(db, { query, run, transaction, required, fail, now },{onResult(result,account) {
+  if(result.type==='hubspot-call-step')return hubspotLogs.accept(account,result);
   if(result.type==='crm-upsert')return crmJobs.accept(account,result);
   if(result.type==='ad-conversion')return adJobs.accept(account,result);
   if(result.type==='screening')return riskJobs.accept(account,result.request,result.result);
@@ -468,7 +471,8 @@ const deliveries = delivery(db, { query, run, transaction, required, fail, now }
   const table=result.type==='carrier'?'carrier_requests':result.type==='bid'?'auctions':'intelligence_requests';
   if (!query('SELECT id FROM '+table+' WHERE id=? AND account=?',result.request,account).length) fail('Unknown provider request.',404);
   return result.type==='carrier'?numbers.event(result):result.type==='bid'?bidAuctions.event(result):intelligenceJobs.event(result);
-},crmIdentity:(account,payload)=>crmJobs.identity(account,payload),adCall:(account,id)=>carrierAdIdentity(query,account,id),screeningAllowed:(account,id)=>riskJobs.allowed(account,id),outboundMessageAllowed:(account,id)=>outboundTexts.allowed(account,id),beforeOutboundDispatch:(account,id)=>outboundTexts.beforeDispatch(account,id),outboundFailure:(account,id,status)=>outboundTexts.failure(account,id,status),carrierCommandAllowed:(account,call,command)=>telnyxCalls.allowed(account,call,command),buyerConnection:(account,id)=>buyerLinks.get(account,id),recording:(account,id)=>life.recording(account,id),phoneSubscription:(account,id)=>phoneJobs.subscription(account,id),expirePush:(account,id)=>phoneJobs.expire(account,id),emailBrand:account=>brandJobs.public(account)});
+},hubspotPlan:(account,job,payload)=>hubspotLogs.plan(account,job,payload),crmIdentity:(account,payload)=>crmJobs.identity(account,payload),adCall:(account,id)=>carrierAdIdentity(query,account,id),screeningAllowed:(account,id)=>riskJobs.allowed(account,id),outboundMessageAllowed:(account,id)=>outboundTexts.allowed(account,id),beforeOutboundDispatch:(account,id)=>outboundTexts.beforeDispatch(account,id),outboundFailure:(account,id,status)=>outboundTexts.failure(account,id,status),carrierCommandAllowed:(account,call,command)=>telnyxCalls.allowed(account,call,command),buyerConnection:(account,id)=>buyerLinks.get(account,id),recording:(account,id)=>life.recording(account,id),phoneSubscription:(account,id)=>phoneJobs.subscription(account,id),expirePush:(account,id)=>phoneJobs.expire(account,id),emailBrand:account=>brandJobs.public(account)});
+const hubspotLogs=hubspotCallLog(db,{query,run,transaction,fail,now,deliveries});
 const spikeJobs=callProtection(db,{query,run,fail,now});
 const brandJobs=branding(db,{query,run,transaction,required,fail,now},{reservedHosts:[adminHost,process.env.RINGONYX_PUBLIC_HOST,process.env.RINGONYX_APP_HOST].filter(Boolean)});
 const phoneJobs=phoneApp(db,{query,run,transaction,required,fail,now,deliveries});
@@ -1025,7 +1029,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&pathname==='/api/audit-retention'){const result=auditStore.save(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/application')return json(applicationJobs.read(user.account));
     if(req.method==='POST'&&pathname.startsWith('/api/application/')){const result=applicationJobs.write(user,pathname.slice('/api/application/'.length),await body(req,2500000));ops.audit(user,pathname);return json(result);}
-    if(req.method==='GET'&&pathname==='/api/crm-delivery')return json(crmJobs.read(user.account));
+    if(req.method==='GET'&&pathname==='/api/crm-delivery')return json({...crmJobs.read(user.account),hubspot:hubspotLogs.read(user.account)});
     if(req.method==='GET'&&pathname==='/api/ad-conversions')return json(adJobs.read(user.account));
     if(req.method==='GET'&&pathname==='/api/screening')return json(screeningJobs.read(user.account));
     if(req.method==='GET'&&pathname==='/api/screening/batch'){const id=new URL(req.url,'http://localhost').searchParams.get('id');return json(screeningJobs.batch(user.account,id));}

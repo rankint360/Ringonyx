@@ -1,3 +1,4 @@
+import {hubspotCallRequest,hubspotCallResult} from './hubspot-call-log.mjs';
 import {salesforceRequest,salesforceResult} from './crm-delivery.mjs';
 import {adRequest,adResult} from './ad-conversions.mjs';
 import * as webpush from 'web-push';
@@ -142,6 +143,7 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
     request.headers.Authorization = 'Bearer '+need('apiKey');
     return {url:service==='resend' ? 'https://api.resend.com/emails' : 'https://api.sendgrid.com/v3/mail/send',...request,response:'empty'};
   }
+  if(provider==='hubspot'&&credentials.service==='hubspot-call-log'&&payload.type==='call.completed')return hubspotCallRequest(endpoint,credentials,payload,context);
   if (provider === 'hubspot') {
     at('https://api.hubapi.com');
     const lead = payload.lead;
@@ -183,6 +185,7 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
 }
 
 export function nativeResult(request, body, payload, credentials) {
+  if(request.result==='hubspot-call-step')return hubspotCallResult(request,body);
   if(request.result==='salesforce-upsert')return salesforceResult(request,body);
   if(['google-ads-conversion','meta-conversion'].includes(request.result))return adResult(request,body);
   if(request.result==='risk-check')return {type:'screening',request:payload.id,result:body};
