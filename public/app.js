@@ -1,3 +1,4 @@
+import {renderMessageUploads} from './message-uploads.js';
 import {renderCrmDelivery} from './crm-delivery.js';
 import {renderAdConversions} from './ad-conversions.js';
 import {renderPlatformRisk} from './platform-risk.js';
@@ -299,6 +300,7 @@ async function renderContent() {
   if(await renderBranding({request,escape,session}))return;
   if(await renderPhoneApp({request,escape,session}))return;
   if(await renderWalletCheckout({request,escape,session,money}))return;
+  if(await renderMessageUploads({request,escape,session}))return;
   if(await renderCrmDelivery({request,escape}))return;
   if(await renderAdConversions({request,escape,session}))return;
   if(await renderTelephony({request,escape,session}))return;

@@ -1,3 +1,4 @@
+import {messageUploads} from './message-uploads.mjs';
 import {hubspotCallLog} from './hubspot-call-log.mjs';
 import {twilioRecordings} from './twilio-recordings.mjs';
 import {crmDelivery} from './crm-delivery.mjs';
@@ -140,7 +141,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/crm-delivery.js','/ad-conversions.js','/platform-risk.js','/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js','/wallet-card.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/message-uploads.js','/crm-delivery.js','/ad-conversions.js','/platform-risk.js','/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js','/wallet-card.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -539,11 +540,12 @@ const auditStore=auditLog(db,{query,run,fail,now});
 const buyerLinks=buyerConnections(db,{query,run,fail,now});
 const reportPages=reportPaging(db,{query,fail,localSQL:routes.calls});
 const mediaFiles=messageMedia(db,{query,run,transaction,fail,now});
-const outboundTexts=outboundMessaging(db,{query,run,transaction,fail,now,shop,deliveries,configuration:account=>deliveries.telnyxOutbound(account)});
+const uploadFiles=messageUploads(db,{query,run,transaction,fail,now});
+const outboundTexts=outboundMessaging(db,{query,run,transaction,fail,now,shop,deliveries,configuration:account=>deliveries.telnyxOutbound(account),options:{mediaAllowed:(account,url)=>uploadFiles.approved(account,url)}});
 const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account),onInbound:id=>outboundTexts.inbound(id),onMedia:(id,account,media)=>mediaFiles.register(id,account,media)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
-  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();twilioMedia.expire();twilioRoutes.expire();
+  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();uploadFiles.expire();twilioMedia.expire();twilioRoutes.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);numberFees.run(account.id);
     bidAuctions.expire(account.id);
@@ -564,7 +566,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
-      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();twilioMedia.expire();twilioRoutes.expire();
+      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();uploadFiles.expire();twilioMedia.expire();twilioRoutes.expire();
       try { telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
@@ -665,6 +667,8 @@ const assets = {
   '/buyers': ['index.html', 'text/html'],
   '/payments':['index.html','text/html'],
   '/wallet-checkout.js':['wallet-checkout.js','text/javascript'],
+  '/messages/uploads':['index.html','text/html'],
+  '/message-uploads.js':['message-uploads.js','text/javascript'],
   '/settings/crm-delivery':['index.html','text/html'],
   '/crm-delivery.js':['crm-delivery.js','text/javascript'],
   '/settings/ad-conversions':['index.html','text/html'],
@@ -822,6 +826,7 @@ const server = createServer(async (req, res) => {
     if (['/webhooks/twilio/voice','/webhooks/twilio/voice/challenge'].includes(pathname) && query("SELECT key FROM platform_settings WHERE key='voice' AND value='paused'").length) {
       fail('Inbound voice is paused.', 503);
     }
+    const publicAttachment=/^\/message-attachments\/([a-f0-9]{64})\.(png|jpg|gif|webp|mp3|wav|mp4|pdf)$/.exec(pathname);if(publicAttachment&&['GET','HEAD'].includes(req.method)){const file=uploadFiles.publicFile(publicAttachment[1],publicAttachment[2]);res.writeHead(200,{'Content-Type':file.mime,'Content-Length':file.bytes.length,'Content-Disposition':'attachment; filename="'+file.name+'"','Cache-Control':'no-store','Content-Security-Policy':"sandbox; default-src 'none'"});return res.end(req.method==='HEAD'?undefined:file.bytes);}
     if (await handleVoice(req, res, pathname)) return;
     if(pathname==='/webhooks/stripe-connect'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);return json(merchantMoney.receive(await readBody(req,250000),req.headers['stripe-signature']));}
     if(pathname==='/webhooks/stripe'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);const raw=await readBody(req,250000),wallet=stripeMoney.receive(raw,req.headers['stripe-signature']),plans=planPayments.receive(raw,req.headers['stripe-signature']),cards=walletCards.receive(raw,req.headers['stripe-signature']);return json({received:true,wallet,plans,cards});}
@@ -1025,10 +1030,13 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&pathname.startsWith('/api/migration/')){const action=pathname.slice('/api/migration/'.length),data=await body(req,2100000);if(user.role!=='owner')fail('Settings access required.',403);const result=action==='inspect'?migrations.inspect(data):action==='preview'?migrations.preview(user,data):action==='commit'?migrations.commit(user,data.id):action==='discover'?await migrations.discover(user,data):fail('Unknown migration operation.',404);ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/buyer-connections'){if(user.role!=='owner')fail('Settings access required.',403);return json(buyerLinks.read(user.account));}
     if(req.method==='POST'&&pathname==='/api/buyer-connections'){const result=buyerLinks.save(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/messaging/uploads')return json(uploadFiles.read(user.account));
+    if(req.method==='GET'&&pathname==='/api/messaging/upload-file')return json(uploadFiles.file(user.account,new URL(req.url,'http://localhost').searchParams.get('id')));
+    if(req.method==='POST'&&pathname==='/api/messaging/upload'){const result=uploadFiles.upload(user,await body(req,4500000));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/messaging/media')return json(mediaFiles.read(user.account));
     if(req.method==='GET'&&pathname==='/api/messaging/media-file')return json(mediaFiles.file(user.account,new URL(req.url,'http://localhost').searchParams.get('id')));
     if(req.method==='GET'&&pathname==='/api/messaging/outbound')return json(outboundTexts.read(user.account));
-    if(req.method==='POST'&&pathname.startsWith('/api/messaging/')){const action=pathname.slice('/api/messaging/'.length),data=await body(req);let result;if(action==='quote')result=outboundTexts.quote(user,data);else if(action==='send')result=outboundTexts.queue(user,data);else if(action==='cancel')result=outboundTexts.cancel(user,data);else if(action==='reconcile')result=await outboundTexts.reconcile(user,data);else if(action==='retry-forward')result=outboundTexts.retryForward(user,data);else if(action==='media-fetch')result=await mediaFiles.retrieve(user,data);else if(action==='media-retention')result=mediaFiles.retention(user,data);else fail('Unknown messaging operation.',404);ops.audit(user,pathname);return json(result);}
+    if(req.method==='POST'&&pathname.startsWith('/api/messaging/')){const action=pathname.slice('/api/messaging/'.length),data=await body(req);let result;if(action==='upload-share')result=uploadFiles.share(user,data);else if(action==='upload-revoke')result=uploadFiles.revoke(user,data);else if(action==='upload-delete')result=uploadFiles.remove(user,data);else if(action==='quote')result=outboundTexts.quote(user,data);else if(action==='send')result=outboundTexts.queue(user,data);else if(action==='cancel')result=outboundTexts.cancel(user,data);else if(action==='reconcile')result=await outboundTexts.reconcile(user,data);else if(action==='retry-forward')result=outboundTexts.retryForward(user,data);else if(action==='media-fetch')result=await mediaFiles.retrieve(user,data);else if(action==='media-retention')result=mediaFiles.retention(user,data);else fail('Unknown messaging operation.',404);ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/messaging-status')return json({telnyxConfigured:Boolean(deliveries.telnyxInbound(user.account)),received:query('SELECT COUNT(*) AS count FROM telnyx_message_receipts WHERE account=?',user.account)[0].count});
     if(req.method==='GET'&&pathname==='/api/customer-schedules')return json(scheduleJobs.read(user.account));
     if(req.method==='POST'&&pathname==='/api/customer-schedules'){const result=scheduleJobs.save(user,await body(req));ops.audit(user,pathname);return json(result);}
