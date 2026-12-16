@@ -240,3 +240,10 @@ All 59 automated tests passed. Extended developer coverage checks write scope is
 ## Private MMS attachment previews — 2026-12-15
 
 Added explicit previews for privately stored PNG/JPEG/GIF/WebP, MP3/WAV and MP4 attachments. The existing workspace-authenticated file API supplies bytes; the preview creates a local object URL and never loads the carrier source URL. Audio/video controls do not autoplay. PDFs remain download-only. Modal close, pagehide, rerender, failed decoding and overlapping preview requests release resources and prevent stale dialogs. Existing download/retention controls are preserved. Syntax checks and the private-media isolation/retention test passed. No remote media retrieval, live verification, configuration changes or CallVane spending occurred. Outbound MMS remains open.
+
+
+## Native outbound MMS URL attachments — 2026-12-15
+
+Extended the Telnyx outbox with up to three public approved-host HTTPS media URLs and a required caption. Explicit MMS permission, exact media-host allowlist and an integer retail MMS rate are independently required; SMS pricing is preserved. MMS queues snapshot the URL list/one-message quote, share consent/opt-out/quarantine/wallet/retry controls and recheck native permissions before dispatch. Provider payloads use MMS type and media_urls without SMS encoding. Canonical/signed receipts must match exact MMS media, message identity, recipient, profile, text, tag and part count before once-only accounting. Outbox composition/history and configuration documentation are updated. Ringonyx does not fetch outgoing media; upload/storage/transcoding/automatic MMS forwarding remain open.
+
+All 59 automated tests passed. Expanded messaging coverage checks media-host/token/duplicate rejection, quote differences, reference conflicts, permission removal before dispatch, native MMS payload shape and signed exactly-once delivery settlement. Provider calls were mocked. No native configuration, real sends, live verification or CallVane spending occurred. Full application parity remains incomplete.

@@ -19,3 +19,12 @@ Attachment retention defaults to 180 days with settings-capability options 0/30/
 Provider references:
 - https://developers.telnyx.com/api-reference/messages/send-a-message
 - https://developers.telnyx.com/docs/messaging/messages/receiving-webhooks
+
+
+## Outbound MMS URL attachments — 2026-12-15
+
+The existing outbox supports up to three public HTTPS media URLs plus a required caption. Native configuration must explicitly include `outboundMMS:true`, positive integer `mmsRateCents` (1–10000 retail cents/message) and `mmsHosts` (exact lowercase approved hostnames). This is separate from SMS segment pricing. Configuration is deferred; no rate is selected by default.
+
+URLs must have a supported PNG/JPEG/GIF/WebP/MP3/WAV/MP4/PDF extension, no credentials, ports, query tokens, fragments, IP literals or localhost. Ringonyx never fetches these outbound files or renders them in the outbox. Telnyx retrieves them at send time. Operators must supply public files within destination carrier limits; 300 KB total is a conservative UI suggestion, not a delivery guarantee. Extensions do not validate content types; Ringonyx does not scan, upload, transcode, resize or verify remote file size. Carrier rejection remains possible. Automatic inbound forwarding still forwards text only.
+
+The existing send-reference, consent, opt-out, quarantine, dispatch fences, durable job identity, wallet reservations, provider reconciliation and signed-event deduplication apply. MMS snapshots exact media URLs and one-message retail price. Dispatch rechecks MMS permission/host allowlisting and sends `type:MMS`/`media_urls` without SMS encoding. Settlement requires matching MMS type, exact media URL list, workspace message identity, recipient/profile/tag/text and part count; mismatches enter review without silently crediting/refunding. Accepted failed deliveries do not automatically refund retail charges. Rotating credentials or removing MMS permission blocks pending submission. Source API contract reference: https://raw.githubusercontent.com/team-telnyx/telnyx-node/master/src/resources/messages/messages.ts ; carrier-size guidance: https://support.telnyx.com/en/articles/3102823-mms-sending-and-receiving . No live send or provider call was performed.
