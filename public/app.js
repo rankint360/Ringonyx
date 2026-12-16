@@ -368,6 +368,7 @@ async function renderContent() {
     document.querySelector('#dashboard').innerHTML = '<h2>Call record</h2><p>' + escape(reason) + '</p>' +
       (call.invoice ? '<p><a href="/app#invoice-line-' + encodeURIComponent(call.id) + '">Open invoice line</a></p>' : '') +
       history([call], true);
+    const attempts=await request('voice/twilio-attempts?call='+encodeURIComponent(call.id));if(attempts.length)document.querySelector('#dashboard').innerHTML+='<section><h2>Twilio dial attempts</h2><div class="console-table"><table><thead><tr><th>Order</th><th>Destination</th><th>Timeout</th><th>Caller ID</th><th>Status</th><th>Press-one acceptance</th><th>Talk seconds</th></tr></thead><tbody>'+attempts.map(row=>'<tr><td>'+(row.position+1)+'</td><td>'+escape(row.destination)+'</td><td>'+row.timeout+'</td><td>'+escape(row.caller_id)+'</td><td>'+escape(row.status)+'</td><td>'+(row.press_one?(row.accepted?'Accepted':'Not accepted'):'Not required')+'</td><td>'+escape(row.duration??'—')+'</td></tr>').join('')+'</tbody></table></div></section>';
     return;
   }
   if (location.pathname === '/activity') {

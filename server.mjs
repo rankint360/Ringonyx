@@ -1,3 +1,4 @@
+import {twilioSequential} from './twilio-sequential.mjs';
 import {platformRiskFeed} from './platform-risk-feed.mjs';
 import {riskProvider} from './risk-provider.mjs';
 import {releaseBatches} from './release-batches.mjs';
@@ -388,8 +389,29 @@ function complete(id, data, account) {
   queueEvent(account,{id:'call-completed:'+id,type:'call.completed',call:{id,outcome:data.outcome,duration,cents,buyerCents:buyerSettlement?.revenue||0,revenueCents:cents+(buyerSettlement?.revenue||0),source:call.source}});
   return {cents,...(buyerSettlement?{buyerCents:buyerSettlement.revenue}:{})};
 }
+const twilioRoutes=twilioSequential(db,{query,run,transaction,fail,now,complete,
+ permit:(session,attempt)=>{
+  if(query("SELECT key FROM platform_settings WHERE key='voice' AND value='paused'").length||query('SELECT site FROM number_management WHERE site=? AND quarantined=1',session.site).length||query('SELECT value FROM caller_lists WHERE account=? AND value=? AND blocked=1',session.account,session.caller).length||screeningJobs.route(session.account,session.site,session.caller)?.blocked)return false;
+  const policy=policies.gate(session.account,session.site,{caller:session.caller});if(policy.closed&&policy.policy?.fallback!==attempt.destination)return false;
+  const reservation=query('SELECT * FROM target_call_evidence WHERE call=?',session.call)[0];run('DELETE FROM target_call_evidence WHERE call=?',session.call);
+  try{return !workbench.apply(session.account,[{destination:attempt.destination,attempted:false}],{caller:session.caller})[0].attempted;}finally{if(reservation)run('INSERT INTO target_call_evidence VALUES (?,?,?)',reservation.call,reservation.target,reservation.created);}
+ },
+ plan:(site,call,params)=>{
+  if(process.env.RINGONYX_TWILIO_SEQUENTIAL_ENABLED!=='true'||!query('SELECT assignment FROM calls WHERE id=? AND assignment IS NOT NULL',call.id).length)return null;
+  if(query('SELECT site FROM site_flows WHERE site=? UNION SELECT site FROM site_target_groups WHERE site=? UNION SELECT site FROM site_routing_rules WHERE site=? UNION SELECT site FROM site_menus WHERE site=?',site.id,site.id,site.id,site.id).length)return [];
+  let decision=routingPlans.preview(site.account,site.id,[],undefined,'normal',params.get('From')||undefined);decision={...decision,...policies.apply(site.account,site.id,decision.steps,{caller:params.get('From')})};if(decision.strategy==='ring-all')return [];
+  const routes=decision.steps.filter(row=>!row.attempted);if(decision.next)routes.sort((a,b)=>a.destination===decision.next.destination?-1:b.destination===decision.next.destination?1:0);return routes.map(row=>({destination:row.destination,label:row.label}));
+ },
+ select:(session,route)=>{
+  run('DELETE FROM target_call_evidence WHERE call=?',session.call);
+  if(query('SELECT id FROM sites WHERE number=?',route.destination).length||query('SELECT site FROM number_management WHERE site=? AND quarantined=1',session.site).length||query("SELECT key FROM platform_settings WHERE key='voice' AND value='paused'").length)return null;
+  const risk=screeningJobs.route(session.account,session.site,session.caller);if(risk?.blocked||query('SELECT value FROM caller_lists WHERE account=? AND value=? AND blocked=1',session.account,session.caller).length)return null;
+  const policy=policies.gate(session.account,session.site,{caller:session.caller});if(policy.closed&&policy.policy?.fallback!==route.destination)return null;
+  const [step]=workbench.apply(session.account,[{...route,attempted:false}],{caller:session.caller});if(step.attempted)return null;
+  workbench.snapshot(session.account,session.call,route.destination,{steps:[step]});return {timeout:step.targetEvidence?.timeout||25,callerId:step.targetEvidence?.callerId||'tracking',pressOne:Boolean(step.targetEvidence?.pressOne)};
+ }});
 const handleVoice = voiceHandler({
-  query, run, transaction, arrive, complete, fail, readBody,challenge:(account,site)=>spikeJobs.required(account,site),onChallenge:(account,call,result)=>{spikeJobs.record(account,call,result);if(result==='blocked')exchange.cancelDirect(account,call);ops.audit({account,email:'system:call-protection'},'caller-challenge/'+result);},
+  query, run, transaction, arrive, complete, fail, readBody,sequential:twilioRoutes,challenge:(account,site)=>spikeJobs.required(account,site),onChallenge:(account,call,result)=>{spikeJobs.record(account,call,result);if(result==='blocked')exchange.cancelDirect(account,call);ops.audit({account,email:'system:call-protection'},'caller-challenge/'+result);},
   config: { token: process.env.TWILIO_AUTH_TOKEN, sid: process.env.TWILIO_ACCOUNT_SID, base: process.env.RINGONYX_VOICE_ORIGIN }
 });
 const invoices = billing({ query, run, transaction, id: randomUUID, now, fail });
@@ -943,6 +965,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/native-numbers')return json({...nativeNumbers.read(user.account),billing:numberFees.read(user.account)});
     if(req.method==='POST'&&pathname==='/api/native-numbers/submit'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.submit(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/native-numbers/reconcile'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.reconcile(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/voice/twilio-attempts')return json(twilioRoutes.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='GET'&&pathname==='/api/voice/telnyx')return json(telnyxCalls.read(user.account));
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-bind'){const result=telnyxCalls.bind(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-reconcile'){if(user.role!=='owner')fail('Settings access required.',403);return json(telnyxCalls.settle(user.account));}
