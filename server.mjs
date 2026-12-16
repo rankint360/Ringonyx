@@ -1,3 +1,4 @@
+import {rtbReport} from './rtb-report.mjs';
 import {merchantEvidenceFiles} from './merchant-evidence-files.mjs';
 import {merchantDisputes} from './merchant-disputes.mjs';
 import {aiInsights} from './ai-insights.mjs';
@@ -555,6 +556,7 @@ const customerAlerts=customerNotifications(db,{query,run,transaction,fail,now,de
 const migrations=migrationWorkbench(db,{query,run,transaction,fail,now,write,workbench,exchange,routing:routingPlans,shop,flows:flowPlans,options:{enabled:process.env.RINGONYX_MIGRATION_READ_ENABLED,hosts:process.env.RINGONYX_DELIVERY_HOSTS}});
 const auditStore=auditLog(db,{query,run,fail,now});
 const buyerLinks=buyerConnections(db,{query,run,fail,now});
+const auctionReports=rtbReport(db,{query,fail,now});
 const reportPages=reportPaging(db,{query,fail,localSQL:routes.calls});
 const conversationInsights=aiInsights(db,{query,fail});
 const mediaFiles=messageMedia(db,{query,run,transaction,fail,now});
@@ -1079,6 +1081,8 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/finance-workbench')return json(financeJobs.read(user.account));
     if(req.method==='POST'&&pathname.startsWith('/api/finance-workbench/')){const result=financeJobs.write(user,pathname.slice('/api/finance-workbench/'.length),await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/number-overview')return json(query(`SELECT s.*,COALESCE(m.quarantined,0) AS quarantined,COALESCE(m.monthly_cents,0) AS monthly_cents,r.name AS renter_name,COALESCE((SELECT b.name FROM setup_projects p JOIN buyers b ON b.id=p.party WHERE p.site=s.id AND p.kind='buyer' ORDER BY p.created DESC LIMIT 1),'') AS buyer_name,(SELECT group_concat(label,', ') FROM site_routes WHERE site=s.id) AS phones,(SELECT MAX(created) FROM calls WHERE site=s.id) AS last_call,(SELECT COUNT(*) FROM calls WHERE site=s.id AND created>=?) AS recent_calls,(SELECT COUNT(*) FROM inbound_messages WHERE site=s.id) AS texts,(SELECT g.name FROM site_target_groups l JOIN target_groups g ON g.id=l.group_id WHERE l.site=s.id) AS target_group,(SELECT r.name FROM site_routing_rules b JOIN routing_rules r ON r.id=b.rule WHERE b.site=s.id) AS routing_rule,(SELECT f.name FROM site_flows l JOIN call_flows f ON f.id=l.flow WHERE l.site=s.id) AS flow FROM sites s LEFT JOIN number_management m ON m.site=s.id LEFT JOIN assignments a ON a.site=s.id AND a.ended IS NULL LEFT JOIN renters r ON r.id=a.renter WHERE s.account=? ORDER BY s.name`,new Date(Date.now()-30*86400000).toISOString(),user.account));
+    if(req.method==='GET'&&pathname==='/api/rtb-report')return json(auctionReports.read(user.account,Object.fromEntries(new URL(req.url,'http://localhost').searchParams)));
+    if(req.method==='GET'&&pathname==='/api/rtb-report.csv')return streamCSV(res,auctionReports.export(user.account,Object.fromEntries(new URL(req.url,'http://localhost').searchParams)),'ringonyx-bidding.csv');
     if(req.method==='GET'&&pathname==='/api/rtb-metrics')return json({requests:query('SELECT kind,day,count FROM network_request_metrics WHERE account=? ORDER BY day DESC',user.account),auctions:bidAuctions.read(user.account),targets:query(`SELECT t.auction,t.buyer,b.name,r.cents,r.timely,j.state,j.error FROM auction_targets t JOIN auctions a ON a.id=t.auction JOIN buyers b ON b.id=t.buyer LEFT JOIN auction_bids r ON r.auction=t.auction AND r.buyer=t.buyer LEFT JOIN delivery_jobs j ON j.reference=t.auction || ':' || t.buyer AND j.provider='bidding' AND j.account=a.account WHERE a.account=? ORDER BY a.created DESC LIMIT 5000`,user.account)});
     if(req.method==='GET'&&pathname==='/api/reporting/summary')return json(reportPages.summary(user.account,new URL(req.url,'http://localhost').searchParams));
     if(req.method==='GET'&&pathname==='/api/reporting/groups')return json(reportPages.groups(user.account,new URL(req.url,'http://localhost').searchParams));

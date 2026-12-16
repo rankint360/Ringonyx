@@ -1,0 +1,46 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {bidCents,readBidXML,validBidField} from './bid-responses.mjs';
+import {nativeRequest,nativeResult} from './native-providers.mjs';
+import {delivery} from './delivery.mjs';
+import {buyerConnections} from './buyer-connections.mjs';
+const xml={responseFormat:'xml',bidField:'response.bid',bidUnit:'usd'};
+test('bid contracts parse exact nested paths and cents without rounding or XML expansion',async()=>{
+ assert.equal(bidCents({bid_cents:123},{bidField:'bid_cents'}),123);
+ assert.equal(bidCents({response:{bid:'12.50'}},{...xml,responseFormat:'json'}),1250);
+ assert.equal(bidCents('<?xml version="1.0" encoding="UTF-8"?><response><bid>12.&#53;0</bid><note>A &amp; B</note></response>',xml),1250);
+ assert.equal(bidCents('<response><bid>0</bid></response>',xml),0);
+ assert.equal(bidCents('<response><bid>1000000</bid></response>',{...xml,bidUnit:'cents'}),1000000);
+ for(const value of ['-1','1e2','1.005','NaN','10000.01','12,50',''])assert.throws(()=>bidCents('<response><bid>'+value+'</bid></response>',xml));
+ for(const value of [12.5,null,true,{},'1.001'])assert.throws(()=>bidCents({response:{bid:value}},{...xml,responseFormat:'json'}));
+ for(const value of [1.1,-1,'123',null,1000001])assert.throws(()=>bidCents({bid_cents:value},{bidField:'bid_cents'}));
+ for(const source of ['<!DOCTYPE r [<!ENTITY x SYSTEM "file:///secret">]><response><bid>&x;</bid></response>','<response><bid>1</bid><bid>2</bid></response>','<response><bid>1</bid></response><response/>','<response><bid><n>1</n></bid></response>','<response><bid>1</response>','<response><bid><![CDATA[1]]></bid></response>','<response x="1"><bid>1</bid></response>','<response><bid>&#0;</bid></response>','<response><bid>&unknown;</bid></response>','<response><bid>1</bid></response>tail','<response><bid>1</bid></response><!-- hi -->'])assert.throws(()=>bidCents(source,xml));
+ assert.throws(()=>bidCents('<r>'.repeat(17)+'<bid>1</bid>'+'</r>'.repeat(17),{...xml,bidField:'r.bid'}));
+ assert.throws(()=>bidCents('<response>'+ '<x/>'.repeat(1001)+'<bid>1</bid></response>',xml));
+ assert.throws(()=>bidCents({response:[{bid:'1'}]},{...xml,responseFormat:'json'}));
+ for(const field of ['__proto__.bid','response.constructor','a..b','a[0]','a/b'])assert.equal(validBidField(field),false);
+ assert.throws(()=>bidCents({},{responseFormat:'guess'}));
+ assert.equal(await readBidXML(new Response('<r/>')),'<r/>');
+ await assert.rejects(()=>readBidXML(new Response('a'.repeat(250001))),/size/);
+ await assert.rejects(()=>readBidXML(new Response(new Uint8Array([0xff]))),/UTF-8/);
+});
+test('legacy buyer settings migrate with safe defaults and owned response contracts persist',()=>{
+ const db=new DatabaseSync(':memory:');db.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY);INSERT INTO accounts VALUES('a'),('b');CREATE TABLE buyers(id TEXT PRIMARY KEY,account TEXT,name TEXT);INSERT INTO buyers VALUES('buyer','a','Buyer'),('foreign','b','Foreign');CREATE TABLE saved_credentials(id TEXT,account TEXT,hosts TEXT,name TEXT);CREATE TABLE buyer_connections(buyer TEXT PRIMARY KEY,account TEXT,endpoint TEXT,format TEXT,bid_field TEXT,login TEXT,enabled INTEGER,updated TEXT);INSERT INTO buyer_connections VALUES('buyer','a','https://bid.example.test/','json','bid_cents',NULL,0,'now');");
+ const h={query:(s,...a)=>db.prepare(s).all(...a),run:(s,...a)=>db.prepare(s).run(...a),now:()=>new Date().toISOString(),fail:m=>{throw Error(m);}},api=buyerConnections(db,h),user={account:'a',role:'owner'},data={buyer:'buyer',endpoint:'https://bid.example.test/',format:'form',enabled:false,...xml};
+ assert.equal(api.get('a','buyer').responseFormat,'json');assert.equal(api.get('a','buyer').bidUnit,'cents');api.save(user,data);assert.equal(api.get('a','buyer').bidField,'response.bid');assert.equal(api.get('a','buyer').bidUnit,'usd');assert.equal(api.get('a','buyer').enabled,false);assert.equal(api.get('b','buyer'),null);
+ assert.throws(()=>api.save({...user,role:'viewer'},data));assert.throws(()=>api.save(user,{...data,buyer:'foreign'}));assert.throws(()=>api.save(user,{...data,bidField:'__proto__.bid'}));assert.throws(()=>api.save(user,{...data,bidUnit:'auto'}));db.close();
+});
+test('XML bidder dispatch applies only validated responses behind existing host, pause and deadline gates',async()=>{
+ const db=new DatabaseSync(':memory:');db.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY);INSERT INTO accounts VALUES('a');");
+ let depth=0;const h={query:(s,...a)=>db.prepare(s).all(...a),run:(s,...a)=>db.prepare(s).run(...a),now:()=> '2026-12-16T12:00:00.000Z',fail:m=>{throw Error(m);},required:(v)=>{if(typeof v!=='string'||!v)throw Error('required');return v;},transaction:fn=>{const key='bid'+depth++;db.exec('SAVEPOINT '+key);try{const r=fn();db.exec('RELEASE '+key);return r;}catch(e){db.exec('ROLLBACK TO '+key);db.exec('RELEASE '+key);throw e;}finally{depth--;}}};
+ let calls=0,reply='<response><bid>9.25</bid></response>';const results=[],buyer={endpoint:'https://bid.example.test/quote',format:'form',enabled:true,...xml},payload={type:'buyer.bid-request',buyer:'buyer',auction:'auction',region:'CA',floor:100,deadline:'2026-12-16T12:00:05.000Z'};
+ const queue=delivery(db,h,{key:'a'.repeat(64),enabled:'true',hosts:'bid.example.test',buyerConnection:()=>buyer,onResult:(r,account)=>results.push({r,account}),fetch:async(url,options)=>{calls++;assert.equal(options.redirect,'error');assert.match(options.body,/floor_cents=100/);return new Response(reply);}});
+ queue.write({role:'owner',account:'a'},'connection',{provider:'bidding',mode:'native',endpoint:'https://bid.example.test',enabled:true,secret:'{}'});
+ queue.enqueue('a','bidding','valid',payload);assert.equal((await queue.dispatch()).sent,1);assert.deepEqual(results,[{account:'a',r:{type:'bid',request:'auction',buyer:'buyer',cents:925}}]);
+ reply='<response><bid>1</bid><bid>9999</bid></response>';queue.enqueue('a','bidding','ambiguous',{...payload,auction:'ambiguous'});assert.equal((await queue.dispatch()).sent,0);assert.equal(results.length,1);
+ buyer.enabled=false;queue.enqueue('a','bidding','paused',{...payload,auction:'paused'});await queue.dispatch();assert.equal(calls,2);
+ buyer.enabled=true;buyer.endpoint='https://foreign.example.test/';queue.enqueue('a','bidding','host',{...payload,auction:'host'});await queue.dispatch();assert.equal(calls,2);
+ buyer.endpoint='https://bid.example.test/';queue.enqueue('a','bidding','expired',{...payload,auction:'expired',deadline:'2026-12-16T11:00:00Z'});await queue.dispatch();assert.equal(calls,2);
+ const request=nativeRequest('bidding','https://bid.example.test',{buyers:{buyer:{endpoint:'https://bid.example.test',format:'json'}}},payload);assert.equal(nativeResult(request,{bid_cents:125},payload,{}).cents,125);db.close();
+});

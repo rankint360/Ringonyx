@@ -1,3 +1,4 @@
+import {readBidXML} from './bid-responses.mjs';
 import { randomBytes, randomUUID, createCipheriv, createDecipheriv, createHmac } from 'node:crypto';
 import { nativeProviders, nativeRequest, nativeResult, readProviderJSON } from './native-providers.mjs';
 const providers = ['google-ads','meta','hubspot','salesforce','slack','transcription','caller-lookup','caller-profiles',
@@ -213,6 +214,8 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
           if (!response.ok) {await response.body?.cancel();throw Error('HTTP '+status);}
           if (mode==='native' && request.response==='json') {
             result=nativeResult(request,await readProviderJSON(response),payload,credentials);
+          } else if(mode==='native'&&request.response==='xml'&&request.result==='bid'){
+            result=nativeResult(request,await readBidXML(response),payload,credentials);
           } else {await response.body?.cancel();if(mode==='native'&&request.result==='hubspot-call-step')result=nativeResult(request,null,payload,credentials);}
         } catch (failure) { error = String(failure.message).slice(0,300); }
         const applied=transaction(() => {

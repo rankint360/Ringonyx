@@ -1,3 +1,4 @@
+import {bidResponseSettings,bidCents} from './bid-responses.mjs';
 import {adjustmentResult} from './ad-adjustments.mjs';
 import {hubspotCallRequest,hubspotCallResult} from './hubspot-call-log.mjs';
 import {salesforceRequest,salesforceResult} from './crm-delivery.mjs';
@@ -75,6 +76,7 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
     const saved=context.buyerConnection?.(payload.buyer);if(saved&&saved.enabled===false)throw Error('Buyer connection is paused.');
     const buyer=saved||credentials.buyers?.[payload.buyer];
     if (!buyer || !['json','form'].includes(buyer.format || 'json')) throw Error('Configure this buyer bid endpoint and format.');
+    const contract=bidResponseSettings(buyer);
     const url=new URL(buyer.endpoint || endpoint);
     if (url.protocol!=='https:' || url.username || url.password || url.hash || url.port) throw Error('Use a standard HTTPS buyer endpoint.');
     const body={auction:payload.auction,region:payload.region,floor_cents:payload.floor,deadline:payload.deadline};
@@ -82,7 +84,7 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
     if (buyer.bearerToken) request.headers.Authorization='Bearer '+buyer.bearerToken;
     const auth=buyer.login?context.authorize?.(buyer.login,url.href):null;
     if(buyer.login&&!auth)throw Error('Saved login is unavailable.');
-    return {url:auth?.url||url.href,...request,headers:{...request.headers,...auth?.headers},response:'json',result:'bid',bidField:buyer.bidField || 'bid_cents'};
+    return {url:auth?.url||url.href,...request,headers:{...request.headers,...auth?.headers,Accept:contract.responseFormat==='xml'?'application/xml, text/xml':'application/json'},response:contract.responseFormat,result:'bid',...contract};
   }
   if (provider==='ai' || provider==='transcription') {
     at('https://api.openai.com');
@@ -210,8 +212,7 @@ export function nativeResult(request, body, payload, credentials) {
     return {type:'carrier',request:payload.id,state:'complete',offers};
   }
   if (request.result==='bid') {
-    const cents=body[request.bidField];
-    if (!Number.isSafeInteger(cents) || cents<0 || cents>1000000) throw Error('Buyer must return an integer bid in cents.');
+    const cents=bidCents(body,request);
     return {type:'bid',request:payload.auction,buyer:payload.buyer,cents};
   }
   if (request.result==='transcription') return {type:'intelligence',request:payload.id,state:'complete',transcript:body.text};

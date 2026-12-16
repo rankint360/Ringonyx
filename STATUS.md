@@ -1,6 +1,6 @@
 # Ringonyx build status
 
-Latest checkpoint: 2026-12-16 — all 102 tests pass. Ringonyx brand retained; overview/report daily charts now share billable comparisons, keyboard exploration and visible daily details. Configuration/live verification remain deferred; full parity is incomplete.
+Latest checkpoint: 2026-12-16 — all 107 tests pass. Added restricted XML/nested JSON bid contracts, exact USD amounts and full-period bidding reports with paginated evidence/complete exports. Configuration/live verification remain deferred; full parity is incomplete.
 
 2026-12-14 application continuation adds paginated/time-zone-aware audit and opt-in retention, buyer bid connection editor with exact-host saved-login selection, expanded pixel tokens/custom business keys, mapped migration previews/atomic import/history with source-ID replay guards, opt-in customer call/invoice notifications, session last-active/current-device metadata, and basic signed Telnyx voice with durable expiring commands and bridge-time settlement. All 37 automated tests passed after the session-metadata follow-up. Local browser checks confirmed migration mapping/commit, disabled bidder connection save, notification defaults, audit controls and unconfigured telephony. No production settings, live provider verification or CallVane spending occurred. Full parity is still incomplete.
 
@@ -559,3 +559,17 @@ Three new tests cover role/acknowledgement checks, evidence serialization, immut
 The owner selected Ringonyx as the continuing platform brand. Resumed the application backlog without changing domains, provider configuration or live verification. Overview now shares the reporting SVG daily chart, comparing all calls with billable calls and exposing each active date's call count, billable count and recorded call revenue. It includes a daily table alternative and chronological date ordering. The shared chart supports pointer hover, visible keyboard-focus details, a single tab entry and Left/Right/Home/End navigation; reports receive the same interactions. Empty periods remain explicitly empty. These are call-revenue totals, not the separate overview money ledger including invoiced rent and bookings.
 
 All 102 existing automated tests passed and the three modified JavaScript modules passed syntax checks. Browser/visual acceptance of these new interactions remains deferred. No CallVane activity/spending, provider request, configuration change or live verification occurred. Full application and visual parity remain incomplete.
+
+
+## Explicit XML and nested buyer bid responses — 2026-12-16
+
+Added separately selected JSON/restricted-XML response contracts, own-property nested field paths and explicit integer-cent/USD-string amounts. USD conversion is exact with no inferred units or rounding. The owner connection editor persists these settings; existing connections migrate with JSON/cents defaults and native credential definitions remain compatible. XML accepts only bounded plain-element documents with exact root-inclusive field paths; external entities/DTDs, attributes/namespaces, CDATA, ambiguous values, malformed documents and invalid amounts fail. Responses remain capped at 250 KB, 1,000 elements and 16 levels.
+
+The native delivery path uses existing HTTPS/host/login/pause/deadline controls and applies only the ordinary scoped auction bid result. No carrier bridge, invoice, wallet or charge behavior was added. Three new tests cover malformed/oversized XML, nested JSON, exact amounts, legacy schema migration, owner/workspace isolation and mocked dispatch failures. All 105 automated tests passed; modified JavaScript syntax checks passed. Configuration and live verification remain deferred. No buyer request, CallVane action or spending occurred. Arbitrary vendor schemas, publisher call bridging and other application gaps remain open; full parity is incomplete. See BID_RESPONSES.md.
+
+
+## Full-period bidding reports and auction evidence — 2026-12-16
+
+Replaced the Live bidding page's latest-100 auction/5,000 target reporting window with workspace-scoped SQLite summaries across all matching UTC dates. Added independent 100-row auction/buyer/individual-bid pages, auction-specific inspection and complete streamed CSV exports. On-time/late/pending/error/no-response categories remain separate; expired queued jobs are no longer called pending. Awards use stored network winners. Reading the new report never settles auctions, queues delivery or changes money. Legacy RTB metrics remain available for compatibility.
+
+Added request-race guards, explicit UTC/counter semantics, per-auction counter omission and exact owned-auction filters. Two new tests cover 1,205 auctions, full traversal/export, no mutation on read, tenant/date isolation, result categories and authenticated HTTP/CSV endpoints. All 107 automated tests passed. Visual acceptance, provider configuration and live verification remain deferred. No CallVane action, provider request or spending occurred. Full parity remains incomplete. See RTB_REPORTING.md.
