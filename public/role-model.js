@@ -12,6 +12,7 @@ export function capability(path,detail={}){
  if(path==='messaging/attachment-forward-policy')return 'settings';
  if(path==='messaging/media-retention')return 'settings';
  if(path.startsWith('messaging/'))return 'calls';
+ if(path.startsWith('recording-imports/'))return 'calls';
  if(path==='voice/twilio-recording-fetch')return 'calls';
  if(path==='voice/telnyx-hangup')return 'calls';
  if(path==='screening/feed-policy')return 'settings';

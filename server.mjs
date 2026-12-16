@@ -1,3 +1,4 @@
+import {recordingImports} from './recording-imports.mjs';
 import {attachmentForwarding} from './attachment-forwarding.mjs';
 import {messageUploads} from './message-uploads.mjs';
 import {hubspotCallLog} from './hubspot-call-log.mjs';
@@ -515,6 +516,7 @@ const rulePlans=routingRules(db,{query,run,transaction,fail,now,workbench});
 const flowPlans=flows(db,{query,run,transaction,fail,required,now,workbench});
 const life = lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries,scheduled:(account,kind,party)=>scheduleJobs.enabled(account,kind,party) });
 const twilioMedia=twilioRecordings(db,{query,run,transaction,fail,now,life,configuration:()=>process.env.TWILIO_ACCOUNT_SID&&process.env.TWILIO_AUTH_TOKEN?{sid:process.env.TWILIO_ACCOUNT_SID,token:process.env.TWILIO_AUTH_TOKEN}:null});
+const importedAudio=recordingImports(db,{query,run,transaction,fail,now,life});
 const numbers = numberWorkflows(db,{query,run,transaction,required,whole,fail,now,shop,deliveries,addSite,
   enable:(site,source)=>enableNumber(db,site,source)});
 const portCases=portWorkbench(db,{query,run,transaction,fail,now});
@@ -547,12 +549,13 @@ const attachmentForwards=attachmentForwarding(db,{query,run,transaction,fail,now
 const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account),onInbound:id=>outboundTexts.inbound(id),onMedia:(id,account,media)=>mediaFiles.register(id,account,media)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
-  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();uploadFiles.expire();twilioMedia.expire();twilioRoutes.expire();
+  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();uploadFiles.expire();twilioMedia.expire();twilioRoutes.expire();importedAudio.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);numberFees.run(account.id);
     bidAuctions.expire(account.id);
     life.run(account.id);scheduleJobs.run(account.id);
   }
+  await importedAudio.run();
   await attachmentForwards.run();
   await walletCards.dispatch();
   console.log(JSON.stringify(await deliveries.dispatch()));
@@ -569,7 +572,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
-      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();uploadFiles.expire();twilioMedia.expire();twilioRoutes.expire();
+      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();uploadFiles.expire();twilioMedia.expire();twilioRoutes.expire();importedAudio.expire();
       try { telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
@@ -582,7 +585,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
       try{await walletCards.dispatch();}catch(error){console.error('Automatic wallet charging failed:',error.message);}
       lastMaintenance=Date.now();
     }
-    try { telnyxCalls.settle();await attachmentForwards.run();await deliveries.dispatch(); } catch(error) {console.error('Delivery worker failed:',error.message);}
+    try { telnyxCalls.settle();await importedAudio.run();await attachmentForwards.run();await deliveries.dispatch(); } catch(error) {console.error('Delivery worker failed:',error.message);}
     await pause(100);
   }
   db.close();
@@ -1019,6 +1022,10 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/native-numbers')return json({...nativeNumbers.read(user.account),billing:numberFees.read(user.account)});
     if(req.method==='POST'&&pathname==='/api/native-numbers/submit'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.submit(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/native-numbers/reconcile'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.reconcile(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/recording-imports')return json(importedAudio.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
+    if(req.method==='POST'&&pathname==='/api/recording-imports/queue'){const result=importedAudio.queue(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='POST'&&pathname==='/api/recording-imports/cancel'){const result=importedAudio.cancel(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='POST'&&pathname==='/api/recording-imports/retry'){const result=importedAudio.retry(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/voice/twilio-menu')return json(twilioRoutes.menuRead(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='GET'&&pathname==='/api/voice/twilio-recordings')return json(twilioMedia.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='POST'&&pathname==='/api/voice/twilio-recording-fetch')return json(await twilioMedia.retrieve(user,await body(req)));
