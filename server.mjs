@@ -40,6 +40,7 @@ import {financeWorkbench} from './finance-workbench.mjs';
 import {phoneApp} from './phone-app.mjs';
 import {branding} from './branding.mjs';
 import {httpMCP,mcpVersions} from './http-mcp.mjs';
+const mcpStreams=new Map();
 import {callProtection} from './call-protection.mjs';
 import { recovery } from './recovery.mjs';
 import { registration } from './registration.mjs';
@@ -414,6 +415,7 @@ const ops = operations(db, { query, run, transaction, required, fail, now, addSi
       deliveries.enqueue(account,'webhook',event.id,event);
     }
   },
+  writers:{sites:(account,input)=>{const result=addSite(account,input);run('INSERT INTO number_management (site,quarantined,monthly_cents,offer) VALUES (?,1,0,NULL)',result.id);return result;},routing:(account,input)=>routingPlans.save(account,required(input.site,'site'),input.routes)},
   readSites: account => query(routes.sites, account),
   campaigns: account => insights.report(account).campaigns,
   onAuthorize:account=>{if(query("SELECT account FROM platform_review WHERE account=? AND state<>'approved'",account).length)fail('Workspace API access is paused.',403);},
@@ -710,14 +712,27 @@ const server = createServer(async (req, res) => {
     }
     if(pathname==='/mcp'){
       if(req.headers.origin&&req.headers.origin!==(production?'https://':'http://')+req.headers.host)fail('MCP origin is not allowed.',403);
-      const key=ops.authorize(req);if(req.method!=='POST'){res.setHeader('Allow','POST');return json({error:'Stateless MCP accepts POST only.'},405);}
+      const key=ops.authorize(req);
       const version=req.headers['mcp-protocol-version'];if(version&&!mcpVersions.includes(version))fail('Unsupported MCP protocol version.',400);
+      if(req.method==='GET'){
+        if(!String(req.headers.accept||'').includes('text/event-stream')){res.setHeader('Allow','GET, POST');return json({error:'MCP GET requires text/event-stream.'},405);}
+        if(req.headers['last-event-id'])fail('This stateless stream does not support replay.',400);
+        if((mcpStreams.get(key.id)||0)>=2||[...mcpStreams.values()].reduce((a,b)=>a+b,0)>=100)fail('MCP stream limit reached.',429);
+        mcpStreams.set(key.id,(mcpStreams.get(key.id)||0)+1);
+        res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no'});
+        res.write(': Ringonyx stateless MCP heartbeat stream; no subscriptions or replay\n\n');
+        let closed=false;
+        const cleanup=()=>{if(closed)return;closed=true;clearInterval(heartbeat);clearTimeout(expiry);const count=(mcpStreams.get(key.id)||1)-1;if(count)mcpStreams.set(key.id,count);else mcpStreams.delete(key.id);};
+        const heartbeat=setInterval(()=>{if(!ops.keyActive(key)||res.writableLength>65536)return res.end();res.write(': heartbeat\n\n');},15000);
+        const expiry=setTimeout(()=>res.end(),3600000);heartbeat.unref();expiry.unref();res.once('close',cleanup);return;
+      }
+      if(req.method!=='POST'){res.setHeader('Allow','GET, POST');return json({error:'Use MCP GET or POST.'},405);}
       const accept=String(req.headers.accept||'');if(!accept.includes('application/json')||!accept.includes('text/event-stream'))fail('MCP Accept must include application/json and text/event-stream.',406);
       const response=httpMCP(await body(req),key,ops);if(response.status===202){res.writeHead(202);return res.end();}return json(response.body,response.status);
     }
     if(req.method==='POST'&&['/api/v1/sites','/api/v1/routing'].includes(pathname)){
       if(req.headers.origin&&req.headers.origin!==(production?'https://':'http://')+req.headers.host)fail('Request origin does not match this site.',403);
-      const key=ops.authorize(req,'config:write'),input=await body(req);return json(transaction(()=>{const result=pathname.endsWith('/sites')?addSite(key.account,input):routingPlans.save(key.account,required(input.site,'site'),input.routes);ops.audit({account:key.account,email:'api-key:'+key.id},pathname);return result;}),pathname.endsWith('/sites')?201:200);
+      const key=ops.authorize(req,'config:write'),input=await body(req);if(input.reference!==undefined)return json(ops.writeResource(key,pathname.endsWith('/sites')?'sites':'routing',input),pathname.endsWith('/sites')?201:200);return json(transaction(()=>{const result=pathname.endsWith('/sites')?addSite(key.account,input):routingPlans.save(key.account,required(input.site,'site'),input.routes);ops.audit({account:key.account,email:'api-key:'+key.id},pathname);return result;}),pathname.endsWith('/sites')?201:200);
     }
     if(req.method==='POST'&&pathname==='/api/v1/screen'){const key=ops.authorize(req,'screen');return json({data:screeningJobs.api(key.account,(await body(req,100000)).phones)});}
     if (req.method === 'GET' && ['/api/v1/sites','/api/v1/campaigns','/api/v1/calls','/api/v1/numbers','/api/v1/reports','/api/v1/config','/api/v1/scopes'].includes(pathname)) {

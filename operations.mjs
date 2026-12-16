@@ -1,8 +1,9 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const resources = ['sites','campaigns','calls','numbers','reports','config','config:write','screen'];
-export function operations(db, { query, run, transaction, required, fail, now, readSites, campaigns, addSite, onAudit = () => {},readers={},onAuthorize=()=>{} }) {
+export function operations(db, { query, run, transaction, required, fail, now, readSites, campaigns, addSite, onAudit = () => {},readers={},writers={},onAuthorize=()=>{} }) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS developer_mutations (account TEXT NOT NULL, reference TEXT NOT NULL, action TEXT NOT NULL, payload TEXT NOT NULL, result TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY(account,reference));
     CREATE TABLE IF NOT EXISTS developer_keys (
       id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id), digest TEXT UNIQUE NOT NULL,
       scope TEXT NOT NULL, created TEXT NOT NULL
@@ -56,6 +57,24 @@ export function operations(db, { query, run, transaction, required, fail, now, r
       const key=this.authorize(req,resource);
       if(!resource)return {resources:key.scope.split(' '),rateLimitPerMinute:600};
       return this.readResource(key.account,resource);
+    },
+    keyActive(key){try{const row=query('SELECT scope FROM developer_keys WHERE id=? AND account=?',key.id,key.account)[0];if(!row||row.scope!==key.scope)return false;onAuthorize(key.account);return true;}catch{return false;}},
+    writeResource(key,resource,input){
+      const current=query('SELECT id,account,scope FROM developer_keys WHERE id=? AND account=?',key.id,key.account)[0];
+      if(!current||!current.scope.split(' ').includes('config:write'))fail('Write scope required.',403);
+      onAuthorize(current.account);
+      if(!Object.hasOwn(writers,resource))fail('Unknown write resource.',404);
+      if(typeof input.reference!=='string'||!input.reference.trim()||input.reference.length>120)fail('A unique write reference is required.');
+      const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(name=>[name,canonical(value[name])])):value;
+      const payload=JSON.stringify(canonical(input));
+      return transaction(()=>{
+        const prior=query('SELECT action,payload,result FROM developer_mutations WHERE account=? AND reference=?',current.account,input.reference)[0];
+        if(prior){if(prior.action!==resource||prior.payload!==payload)fail('Write reference already used with different arguments.',409);return JSON.parse(prior.result);}
+        const result=writers[resource](current.account,input);
+        this.audit({account:current.account,email:'api-key:'+current.id},'/api/v1/'+resource);
+        run('INSERT INTO developer_mutations VALUES (?,?,?,?,?,?)',current.account,input.reference,resource,payload,JSON.stringify(result),now());
+        return result;
+      });
     },
     readResource(account,resource){if(resource==='sites')return readSites(account);if(resource==='campaigns')return campaigns(account);if(Object.hasOwn(readers,resource))return readers[resource](account);fail('Unknown API resource.',404);},
     write(user, action, data) {
