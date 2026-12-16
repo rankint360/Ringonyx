@@ -1,3 +1,4 @@
+import {timelineChart,bindTimelineCharts} from './report-charts.js';
 import { businessDay, inDateRange } from './dates.js';
 const links = [
   ['Home', '/overview', '⌂'], ['Calls', '/calls', '↙'], ['Dialer', '/dialer', '♧'],
@@ -148,13 +149,11 @@ export async function renderConsole({ request, escape: e, money, history, sessio
       const billable = filtered.filter(call => call.cents+(call.buyer_cents||0) > 0).length;
       const groups = new Map();
       for (const call of filtered) {
-        const day = businessDay(call.created, timezone);
-        groups.set(day, (groups.get(day) || 0) + 1);
+        const day = businessDay(call.created, timezone), row=groups.get(day)||{values:[day],calls:0,billable:0,revenue:0};
+        row.calls++;row.billable+=Number(call.cents+(call.buyer_cents||0)>0);row.revenue+=call.cents+(call.buyer_cents||0);groups.set(day,row);
       }
-      const chart = groups.size ? [...groups].reverse().map(([day, count]) =>
-        '<div class="chart-row"><span>' + e(day) + '</span><meter min="0" max="' +
-        Math.max(...groups.values()) + '" value="' + count + '">' + count + '</meter><b>' + count + '</b></div>').join('') :
-        '<div class="console-empty">No calls in this range yet.</div>';
+      const daily=[...groups.values()].sort((a,b)=>a.values[0].localeCompare(b.values[0]));
+      const chart=timelineChart(daily,e)+'<details><summary>Show daily calls as table</summary>'+table(['Day','Calls','Billable','Revenue'],daily.map(d=>[e(d.values[0]),d.calls,d.billable,money(d.revenue)]),'No calls in this range.')+'</details>';
       const matchesPeriod=row=>{const period=document.getElementById('period').value;if(['month','last-month','custom'].includes(period)){let from=document.getElementById('report-start').value,through=document.getElementById('report-end').value,today=businessDay(new Date(),timezone);if(period==='month'){from=today.slice(0,7)+'-01';through=today;}if(period==='last-month'){const d=new Date(today.slice(0,7)+'-01T12:00:00Z');d.setUTCDate(0);through=d.toISOString().slice(0,10);from=through.slice(0,7)+'-01';}const day=businessDay(row.created,timezone);return (!from||day>=from)&&(!through||day<=through);}return inDateRange(row.created,Number(period),timezone);};
       const overviewMoney=overview?.money.filter(matchesPeriod)||[],earned=overviewMoney.reduce((sum,r)=>sum+r.revenue,0),payouts=overviewMoney.reduce((sum,r)=>sum+r.payout,0),cost=overview?.costs.filter(matchesPeriod).reduce((sum,r)=>sum+r.cents,0)||0,today=businessDay(new Date(),timezone),overdue=overview?.invoices.filter(i=>!i.voided&&i.cents>i.applied&&i.due&&i.due.slice(0,10)<today).length||0;
       document.querySelector('#overview-data').innerHTML = (overview&&!overview.setup.hidden?panel('<h3>Get your first calls</h3><p>'+overview.setup.completed+' of 5 complete - <a href="/start">See every step</a></p><progress max="5" value="'+overview.setup.completed+'"></progress><div class="setup-grid">'+overview.setup.checklist.filter(s=>!s.done).slice(0,3).map(s=>'<div><h4>'+e(s.name)+'</h4><a href="'+e(s.href)+'">Continue →</a></div>').join('')+'</div>'):'')+
@@ -171,6 +170,7 @@ export async function renderConsole({ request, escape: e, money, history, sessio
           '<option value="renter_name">Tenant / renter</option><option value="campaign">Campaign</option>' +
           '<option value="outcome">Call status</option></select><div id="group-results"></div>') : '') +
         panel('<h3>Call log</h3>' + history(filtered, true));
+      bindTimelineCharts(document.querySelector('#overview-data'));
       for (const cell of document.querySelectorAll('.heat-cell')) cell.onclick = () => {
         document.querySelector('#heat-selection').textContent = cell.getAttribute('aria-label');
       };

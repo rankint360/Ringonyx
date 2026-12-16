@@ -113,3 +113,6 @@
 .attention-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}.attention-grid strong{color:#fb7916}
 
 .report-chart-scroll{overflow:auto;max-width:100%}.report-chart-scroll svg{display:block;width:100%;max-height:260px}.report-legend{display:flex;gap:20px;font-size:12px}.report-legend span:first-child{color:#719bd0}.report-legend span:last-child{color:#fb7916}.call-heatmap{display:grid;grid-template-columns:42px repeat(24,minmax(23px,1fr));gap:3px;min-width:720px;align-items:center}.workspace-console .call-heatmap button{padding:0;height:26px;min-width:0;border:1px solid #242429;border-radius:3px;font-size:10px;color:inherit}.workspace-console .call-heatmap button[aria-pressed=true]{outline:2px solid #fb7916}.call-heatmap small{font-size:10px}
+
+/* Shared daily chart details support keyboard focus and pointer hover. */
+.timeline-detail{display:none;pointer-events:none}.timeline-day:hover .timeline-detail,.timeline-day:focus .timeline-detail{display:block}.timeline-day:focus{outline:none}.timeline-day:focus .timeline-hit{stroke:currentColor;stroke-width:2}.report-chart-scroll svg:has(.timeline-day:focus) .timeline-day:not(:focus) .timeline-detail{display:none}

@@ -1,6 +1,6 @@
 # Ringonyx build status
 
-Latest checkpoint: 2026-12-16 — all 102 tests pass. Added reviewed merchant dispute loss acceptance and verified private file evidence. Configuration/live verification remain deferred; full parity is incomplete.
+Latest checkpoint: 2026-12-16 — all 102 tests pass. Ringonyx brand retained; overview/report daily charts now share billable comparisons, keyboard exploration and visible daily details. Configuration/live verification remain deferred; full parity is incomplete.
 
 2026-12-14 application continuation adds paginated/time-zone-aware audit and opt-in retention, buyer bid connection editor with exact-host saved-login selection, expanded pixel tokens/custom business keys, mapped migration previews/atomic import/history with source-ID replay guards, opt-in customer call/invoice notifications, session last-active/current-device metadata, and basic signed Telnyx voice with durable expiring commands and bridge-time settlement. All 37 automated tests passed after the session-metadata follow-up. Local browser checks confirmed migration mapping/commit, disabled bidder connection save, notification defaults, audit controls and unconfigured telephony. No production settings, live provider verification or CallVane spending occurred. Full parity is still incomplete.
 
@@ -552,3 +552,10 @@ Added owner-only loss-acceptance reviews and native dispute closing for canonica
 A successful exact close response must confirm lost status. Unknown outcomes remain uncertain and cannot be posted again; explicit canonical reads may confirm lost state or a different terminal outcome without claiming which actor caused it. No invoice, wallet, refund or call-charge entry changes. Customer payments exposes reviewed acceptance, cancellation and canonical outcome recovery. Inquiry/under-review closing is not guessed from the needs_response contract.
 
 Three new tests cover role/acknowledgement checks, evidence serialization, immutable reviews, duplicate dispatch, changed provider state, local cancellation and uncertain close recovery without a second POST. The native account-scoped close endpoint and rejection of unsupported charge/GET closing paths are mocked in the merchant payment test. All 102 automated tests passed. No dispute was closed, funds spent, configuration enabled, live verification run or CallVane action taken. Other documented application gaps remain open; full parity is incomplete.
+
+
+## Ringonyx brand retained and daily chart interaction — 2026-12-16
+
+The owner selected Ringonyx as the continuing platform brand. Resumed the application backlog without changing domains, provider configuration or live verification. Overview now shares the reporting SVG daily chart, comparing all calls with billable calls and exposing each active date's call count, billable count and recorded call revenue. It includes a daily table alternative and chronological date ordering. The shared chart supports pointer hover, visible keyboard-focus details, a single tab entry and Left/Right/Home/End navigation; reports receive the same interactions. Empty periods remain explicitly empty. These are call-revenue totals, not the separate overview money ledger including invoiced rent and bookings.
+
+All 102 existing automated tests passed and the three modified JavaScript modules passed syntax checks. Browser/visual acceptance of these new interactions remains deferred. No CallVane activity/spending, provider request, configuration change or live verification occurred. Full application and visual parity remain incomplete.
