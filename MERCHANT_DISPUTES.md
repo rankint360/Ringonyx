@@ -13,3 +13,7 @@ A lost/invalid POST response becomes uncertain and blocks another dispatch. Expl
 APIs under `/api/merchant-payments/`: dispute-reconcile, dispute-prepare, dispute-dispatch, dispute-reconcile-request and dispute-cancel. All require the actual workspace owner at the HTTP boundary. Configuration uses existing deferred Connect settings. No provider calls or fees were incurred in development; tests mock all requests and verify signed webhook callback routing separately.
 
 File evidence, specialized card-network evidence, bank-loss invoice decisions, acceptance/closing tools and platform-wallet/subscription chargebacks remain open. Provider reference: https://docs.stripe.com/api/disputes/object and https://docs.stripe.com/api/disputes/update .
+
+## Private file-evidence continuation
+
+PDF/JPEG/PNG evidence files up to 3 MB can now be prepared from the private upload library, explicitly uploaded to Stripe, and verified by canonical metadata plus a private downloaded-byte hash. Nine file fields can reference owned verified receipts. Revoked/expired receipts cannot be dispatched. See MERCHANT_EVIDENCE_FILES.md; earlier file-evidence limitations above are superseded by this continuation. Specialized evidence programs remain open.
