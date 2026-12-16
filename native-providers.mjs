@@ -1,3 +1,4 @@
+import {adjustmentResult} from './ad-adjustments.mjs';
 import {hubspotCallRequest,hubspotCallResult} from './hubspot-call-log.mjs';
 import {salesforceRequest,salesforceResult} from './crm-delivery.mjs';
 import {adRequest,adResult} from './ad-conversions.mjs';
@@ -187,6 +188,7 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
 export function nativeResult(request, body, payload, credentials) {
   if(request.result==='hubspot-call-step')return hubspotCallResult(request,body);
   if(request.result==='salesforce-upsert')return salesforceResult(request,body);
+  if(request.result==='google-ads-adjustment')return adjustmentResult(request,body);
   if(['google-ads-conversion','meta-conversion'].includes(request.result))return adResult(request,body);
   if(request.result==='risk-check')return {type:'screening',request:payload.id,result:body};
   if(request.result==='telnyx-sms')return {type:'sms',request:payload.id,message:body.data};
