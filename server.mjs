@@ -1,3 +1,4 @@
+import {telnyxLegEvents} from './telnyx-leg-events.mjs';
 import {rtbReport} from './rtb-report.mjs';
 import {merchantEvidenceFiles} from './merchant-evidence-files.mjs';
 import {merchantDisputes} from './merchant-disputes.mjs';
@@ -528,7 +529,7 @@ const rulePlans=routingRules(db,{query,run,transaction,fail,now,workbench});
 const flowPlans=flows(db,{query,run,transaction,fail,required,now,workbench});
 const life = lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries,scheduled:(account,kind,party)=>scheduleJobs.enabled(account,kind,party) });
 const twilioMedia=twilioRecordings(db,{query,run,transaction,fail,now,life,configuration:()=>process.env.TWILIO_ACCOUNT_SID&&process.env.TWILIO_AUTH_TOKEN?{sid:process.env.TWILIO_ACCOUNT_SID,token:process.env.TWILIO_AUTH_TOKEN}:null});
-const importedAudio=recordingImports(db,{query,run,transaction,fail,now,life});
+const importedAudio=recordingImports(db,{query,run,transaction,fail,now,life,authorize:(account,id,url)=>deliveries.recordingLogin(account,id,url)});
 const numbers = numberWorkflows(db,{query,run,transaction,required,whole,fail,now,shop,deliveries,addSite,
   enable:(site,source)=>enableNumber(db,site,source)});
 const portCases=portWorkbench(db,{query,run,transaction,fail,now});
@@ -550,13 +551,14 @@ const evidenceFiles=merchantEvidenceFiles(db,{query,run,transaction,fail,now,sou
 const merchantCases=merchantDisputes(db,{query,run,transaction,fail,now,request:(...args)=>merchantMoney.requestDispute(...args),merchant:user=>merchantMoney.read(user).merchant,files:evidenceFiles});
 const stripeMoney=stripeWallet(db,{query,run,transaction,fail,now,shop,options:{enabled:process.env.RINGONYX_STRIPE_ENABLED,apiKey:process.env.RINGONYX_STRIPE_SECRET_KEY,webhookSecret:process.env.RINGONYX_STRIPE_WEBHOOK_SECRET,origin:process.env.RINGONYX_APP_ORIGIN||'https://app.ringonyx.com',live:process.env.RINGONYX_STRIPE_LIVE==='true'}});
 const walletCards=walletAutocharge(db,{query,run,transaction,fail,now,shop,wallet:stripeMoney,options:{enabled:process.env.RINGONYX_STRIPE_AUTOCHARGE_ENABLED,apiKey:process.env.RINGONYX_STRIPE_SECRET_KEY,webhookSecret:process.env.RINGONYX_STRIPE_WEBHOOK_SECRET,origin:process.env.RINGONYX_APP_ORIGIN||'https://app.ringonyx.com',live:process.env.RINGONYX_STRIPE_LIVE==='true'}});
-const telnyxCalls=telnyxVoice(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxVoice(account),prepare:prepareTelnyx,complete,deliveries,challenge:(account,site)=>spikeJobs.required(account,site),challengeEnabled:()=>process.env.RINGONYX_TELNYX_CHALLENGE_ENABLED==='true',onChallenge:(account,call,result)=>{spikeJobs.record(account,call,result);if(result==='blocked')exchange.cancelDirect(account,call);},permit:record=>{const call=query('SELECT c.site,x.caller FROM calls c JOIN call_context x ON x.call=c.id WHERE c.id=?',record.call)[0];if(!call||query("SELECT key FROM platform_settings WHERE key='voice' AND value='paused'").length||query('SELECT site FROM number_management WHERE site=? AND quarantined=1',call.site).length||screeningJobs.route(record.account,call.site,call.caller)?.blocked||query('SELECT value FROM caller_lists WHERE account=? AND value=? AND blocked=1',record.account,call.caller).length)return false;const policy=policies.gate(record.account,call.site,{caller:call.caller});if(policy.closed&&policy.policy?.fallback!==record.destination)return false;const saved=query('SELECT * FROM target_call_evidence WHERE call=?',record.call)[0];run('DELETE FROM target_call_evidence WHERE call=?',record.call);try{return !workbench.apply(record.account,[{destination:record.destination,attempted:false}],{caller:call.caller})[0].attempted;}finally{if(saved)run('INSERT INTO target_call_evidence VALUES (?,?,?)',saved.call,saved.target,saved.created);}}});
+const telnyxCalls=telnyxVoice(db,{query,run,transaction,fail,now,onProgress:(record,data,related)=>telnyxTimings.receive(record,data,related),configuration:account=>deliveries.telnyxVoice(account),prepare:prepareTelnyx,complete,deliveries,challenge:(account,site)=>spikeJobs.required(account,site),challengeEnabled:()=>process.env.RINGONYX_TELNYX_CHALLENGE_ENABLED==='true',onChallenge:(account,call,result)=>{spikeJobs.record(account,call,result);if(result==='blocked')exchange.cancelDirect(account,call);},permit:record=>{const call=query('SELECT c.site,x.caller FROM calls c JOIN call_context x ON x.call=c.id WHERE c.id=?',record.call)[0];if(!call||query("SELECT key FROM platform_settings WHERE key='voice' AND value='paused'").length||query('SELECT site FROM number_management WHERE site=? AND quarantined=1',call.site).length||screeningJobs.route(record.account,call.site,call.caller)?.blocked||query('SELECT value FROM caller_lists WHERE account=? AND value=? AND blocked=1',record.account,call.caller).length)return false;const policy=policies.gate(record.account,call.site,{caller:call.caller});if(policy.closed&&policy.policy?.fallback!==record.destination)return false;const saved=query('SELECT * FROM target_call_evidence WHERE call=?',record.call)[0];run('DELETE FROM target_call_evidence WHERE call=?',record.call);try{return !workbench.apply(record.account,[{destination:record.destination,attempted:false}],{caller:call.caller})[0].attempted;}finally{if(saved)run('INSERT INTO target_call_evidence VALUES (?,?,?)',saved.call,saved.target,saved.created);}}});
 const planPayments=stripePlans(db,{query,run,transaction,fail,now,shop,options:{enabled:process.env.RINGONYX_STRIPE_SUBSCRIPTIONS_ENABLED,apiKey:process.env.RINGONYX_STRIPE_SECRET_KEY,webhookSecret:process.env.RINGONYX_STRIPE_WEBHOOK_SECRET,origin:process.env.RINGONYX_APP_ORIGIN||'https://app.ringonyx.com',live:process.env.RINGONYX_STRIPE_LIVE==='true'}});
 const customerAlerts=customerNotifications(db,{query,run,transaction,fail,now,deliveries,invoices,exchange});
 const migrations=migrationWorkbench(db,{query,run,transaction,fail,now,write,workbench,exchange,routing:routingPlans,shop,flows:flowPlans,options:{enabled:process.env.RINGONYX_MIGRATION_READ_ENABLED,hosts:process.env.RINGONYX_DELIVERY_HOSTS}});
 const auditStore=auditLog(db,{query,run,fail,now});
 const buyerLinks=buyerConnections(db,{query,run,fail,now});
 const auctionReports=rtbReport(db,{query,fail,now});
+const telnyxTimings=telnyxLegEvents(db,{query,run,fail,now});
 const reportPages=reportPaging(db,{query,fail,localSQL:routes.calls});
 const conversationInsights=aiInsights(db,{query,fail});
 const mediaFiles=messageMedia(db,{query,run,transaction,fail,now});
@@ -1041,10 +1043,11 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/native-numbers')return json({...nativeNumbers.read(user.account),billing:numberFees.read(user.account)});
     if(req.method==='POST'&&pathname==='/api/native-numbers/submit'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.submit(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/native-numbers/reconcile'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.reconcile(user,await body(req));ops.audit(user,pathname);return json(result);}
-    if(req.method==='GET'&&pathname==='/api/recording-imports')return json(importedAudio.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
+    if(req.method==='GET'&&pathname==='/api/recording-imports')return json(importedAudio.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call'),user));
     if(req.method==='POST'&&pathname==='/api/recording-imports/queue'){const result=importedAudio.queue(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/recording-imports/cancel'){const result=importedAudio.cancel(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/recording-imports/retry'){const result=importedAudio.retry(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/voice/telnyx-timings')return json(telnyxTimings.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='GET'&&pathname==='/api/voice/twilio-timings')return json(legEvents.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='GET'&&pathname==='/api/voice/twilio-menu')return json(twilioRoutes.menuRead(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='GET'&&pathname==='/api/voice/twilio-recordings')return json(twilioMedia.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
@@ -1126,7 +1129,7 @@ const server = createServer(async (req, res) => {
       ops.audit(user,pathname);return json(result);
     }
     if(req.method==='GET'&&pathname==='/api/diagnostics'){
-      return json({nativeAttempts:new URL(req.url,'http://localhost').searchParams.get('carrier')==='true'?legEvents.report(user.account):[],targets:workbench.status(user.account),
+      return json({telnyxAttempts:new URL(req.url,'http://localhost').searchParams.get('carrier')==='true'?telnyxTimings.report(user.account):[],nativeAttempts:new URL(req.url,'http://localhost').searchParams.get('carrier')==='true'?legEvents.report(user.account):[],targets:workbench.status(user.account),
         pools:query(`SELECT s.id,s.name,COUNT(p.number) AS numbers,COUNT(l.number) AS leased FROM sites s LEFT JOIN tracking_pool p ON p.site=s.id LEFT JOIN number_leases l ON l.number=p.number AND l.expires>? WHERE s.account=? GROUP BY s.id`,Date.now(),user.account),
         poolEvents:query(`SELECT e.site,e.outcome,e.day,e.count FROM tracking_pool_daily e JOIN sites s ON s.id=e.site WHERE s.account=? ORDER BY e.day DESC LIMIT 2000`,user.account),
         intelligence:intelligenceJobs.read(user.account),

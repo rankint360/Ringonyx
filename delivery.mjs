@@ -1,5 +1,5 @@
 import {readBidXML} from './bid-responses.mjs';
-import { randomBytes, randomUUID, createCipheriv, createDecipheriv, createHmac } from 'node:crypto';
+import { randomBytes, randomUUID, createHash, createCipheriv, createDecipheriv, createHmac } from 'node:crypto';
 import { nativeProviders, nativeRequest, nativeResult, readProviderJSON } from './native-providers.mjs';
 const providers = ['google-ads','meta','hubspot','salesforce','slack','transcription','caller-lookup','caller-profiles',
   'booking','email','payments','payouts','carrier','lead-delivery','webhook','ai','bidding','pixels','push','screening'];
@@ -78,6 +78,12 @@ export function delivery(db, { query, run, transaction, required, fail, now }, o
   }
   return {
     providers, enqueue, nativeProviders,
+    recordingLogin(account,id,target){
+      const row=query('SELECT * FROM saved_credentials WHERE id=? AND account=?',id,account)[0];
+      if(!row||!['basic','bearer','header'].includes(row.kind))throw Error('Choose a supported owned recording login.');
+      const granted=authorize(account,id,target);
+      return {...granted,fingerprint:createHash('sha256').update(JSON.stringify([row.id,row.account,row.kind,row.field,row.hosts,row.secret])).digest('hex')};
+    },
     hubspotCalls(account){const row=query("SELECT c.secret,c.enabled,COALESCE(m.mode,'gateway') AS mode FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider WHERE c.account=? AND c.provider='hubspot'",account)[0];if(!row?.enabled||row.mode!=='native'||!row.secret)return false;try{return JSON.parse(decrypt(row.secret)).service==='hubspot-call-log';}catch{return false;}},
     riskScreening(account){const row=query("SELECT c.endpoint,c.secret,c.enabled,COALESCE(m.mode,'gateway') AS mode FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider WHERE c.account=? AND c.provider='screening'",account)[0];if(!row?.enabled||row.mode!=='native'||!row.secret)return null;try{const c=JSON.parse(decrypt(row.secret)),url=new URL(row.endpoint);if(c.service!=='risk-json-v1'||typeof c.apiKey!=='string'||!c.apiKey||url.protocol!=='https:'||url.username||url.password||url.search||url.hash)return null;return {apiKey:c.apiKey,endpoint:url.href};}catch{return null;}},
     telnyxOutbound(account){const row=query("SELECT c.secret,c.enabled,COALESCE(m.mode,'gateway') AS mode FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider WHERE c.account=? AND c.provider='carrier'",account)[0];if(!row?.enabled||row.mode!=='native'||!row.secret)return null;let c;try{c=JSON.parse(decrypt(row.secret));}catch{return null;}return c.service==='telnyx'&&c.outboundMessaging===true&&typeof c.apiKey==='string'&&c.apiKey&&typeof c.publicKey==='string'&&Buffer.from(c.publicKey,'base64').length===32&&typeof c.messagingProfileId==='string'&&c.messagingProfileId&&Number.isSafeInteger(c.smsRateCents)&&c.smsRateCents>0&&c.smsRateCents<=10000?{apiKey:c.apiKey,publicKey:c.publicKey,messagingProfileId:c.messagingProfileId,smsRateCents:c.smsRateCents,outboundMMS:c.outboundMMS===true,mmsRateCents:Number.isSafeInteger(c.mmsRateCents)&&c.mmsRateCents>0&&c.mmsRateCents<=10000?c.mmsRateCents:null,mmsHosts:Array.isArray(c.mmsHosts)?c.mmsHosts.filter(host=>typeof host==='string'&&/^[a-z0-9.-]+$/.test(host)).slice(0,20):[],automaticForwarding:c.automaticForwarding===true}:null;},

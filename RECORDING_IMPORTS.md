@@ -24,3 +24,12 @@ Stored audio uses the existing authenticated recording endpoint and range handli
 - POST `/api/recording-imports/retry`: `{call}` for a failed current unimported job.
 
 81 automated tests pass, including mocked media downloads and local HTTP controls with configuration disabled. No real recording was fetched. Provider-specific authenticated protocols, graph/media execution and other application gaps remain in CALLVANE_PARITY.md.
+
+
+## Owner-authorized saved logins — 2026-12-16
+
+Historical imports now optionally use an owned encrypted basic, bearer or custom-header login. Only the owner can select/authorize a login. The call page lists only supported logins for the exact source host. Query-string credentials are not supported by this new path; existing source URL parameters stay private under existing behavior. Credentials are resolved only for dispatch and their encrypted vault version is fingerprinted at authorization. Changing the login, its host scope or secret requires canceling and explicitly reauthorizing. Existing unauthenticated jobs retain their behavior.
+
+Each authenticated redirect stays on the original HTTPS origin; credentials are never forwarded to a CDN/other origin even when separately allowlisted. Every hop still uses public-IPv4 DNS checks, pinned TLS requests, global switches, allowed hosts, byte/type bounds and current authorization/lease checks. Vault identity is rechecked after download before storage. Cancellation or rotation during download prevents storage but cannot recall a request already sent. Source credentials, headers and fingerprints are omitted from status responses. Local storage remains private and retains the original call date. No call charge, invoice, conversion or carrier operation is created.
+
+Three new tests cover real encrypted-vault grants, owner/workspace/host restrictions, secret rotation, same-origin redirects, cross-origin non-forwarding and in-flight storage fencing. Configuration and live downloads remain deferred. Vendor-specific source token acquisition/refresh or proprietary recording protocols remain open; this implements standard HTTPS saved-login authorization only.

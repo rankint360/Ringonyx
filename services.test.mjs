@@ -182,3 +182,9 @@ test('developer key rate limits share SQLite counters and reset by minute withou
   ops.write(owner,'revoke',{id:key.id});assert.equal(helpers.query('SELECT * FROM developer_rate_windows').length,0);assert.throws(()=>ops.authorize(req,'screen'));
  }finally{db.close();}
 });
+
+test('recording login grants reuse encrypted vault auth without query credentials or foreign-host access',()=>{
+ const {db,helpers}=setup();try{const vault=delivery(db,helpers,{key:'e'.repeat(64)}),owner={account:'a',role:'owner'},input={name:'Media auth',kind:'basic',hosts:'media.example.test',username:'fixture',secret:'private'},saved=vault.write(owner,'credential',input),first=vault.recordingLogin('a',saved.id,'https://media.example.test/file.mp3');assert.equal(first.url,'https://media.example.test/file.mp3');assert.equal(first.headers.Authorization,'Basic '+Buffer.from('fixture:private').toString('base64'));assert.match(first.fingerprint,/^[a-f0-9]{64}$/);assert.throws(()=>vault.recordingLogin('b',saved.id,first.url));assert.throws(()=>vault.recordingLogin('a',saved.id,'https://foreign.example.test/file.mp3'));
+ vault.write(owner,'credential',{...input,id:saved.id,secret:'changed'});assert.notEqual(vault.recordingLogin('a',saved.id,first.url).fingerprint,first.fingerprint);const queryLogin=vault.write(owner,'credential',{name:'Query login',kind:'query',field:'key',hosts:'media.example.test',secret:'private'});assert.throws(()=>vault.recordingLogin('a',queryLogin.id,first.url),/supported/);assert.equal(JSON.stringify(vault.read('a')).includes('private'),false);
+ }finally{db.close();}
+});
