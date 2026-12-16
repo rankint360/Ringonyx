@@ -189,3 +189,14 @@ Carrier number schema: https://developers.telnyx.com/api-reference/phone-number-
 Added owner-confirmed retry only after a definitive rejected carrier submission, a newly reconciled ready draft and a fresh exact fee/number acknowledgement. Each attempt uses a new wallet reservation reference; earlier rejected attempts are retained and shown. Released reservations are never reused. Unknown/submitted/review states cannot enter this retry path. Existing pre-attempt submissions retain their legacy reservation reference through an additive migration. Corrected async port control error handling remains in place.
 
 All 55 automated tests passed, including a mocked HTTP 401 rejection/release, no resend without explicit retry, new attempt/history, interrupted second submission without resend and once-only final capture. No production data/configuration, live verification, carrier request or CallVane spending occurred. Native port-out processing and the other remaining application gaps are still open; full parity is not complete.
+
+
+## Native single-number port-out — 2026-12-15
+
+Added owner-only attachment and canonical GET reconciliation of receiving-carrier-initiated Telnyx port-out requests. The exact number, request ID and original native carrier ownership/credential record must match. Full single-number transfers without hosted messaging are supported; multi-number or hosted-messaging requests fail closed. Only bounded carrier/status/FOC metadata is retained, without raw billing addresses or account details.
+
+Added explicit typed-number authority confirmation for authorize/reject decisions, required rejection reasons, durable pre-PATCH decision records and visible history. Interrupted decisions are not repeated; canonical status resolves them. Definitively rejected API requests can be corrected explicitly. Reconciled completed port-outs quarantine the number, end future monthly renewals once, remove the Telnyx voice binding and SMS forwarding, and remove native ownership so the number cannot be released through the old account. Existing call records remain; no carrier deletion or refund is inferred. Completed transfers cannot regress silently.
+
+All 56 automated tests passed, including mismatched numbers, hosted messaging, foreign workspace, changed credentials, interrupted decision/replay prevention, canonical authorization, once-only completion/renewal shutdown and private-response omission. No carrier request/decision, production configuration, live verification or CallVane spending occurred. Bulk/hosted-messaging port-out and broader remaining application gaps are still open; full parity is not complete.
+
+Primary API contract: https://github.com/team-telnyx/telnyx-node/blob/master/src/resources/portouts/portouts.ts .
