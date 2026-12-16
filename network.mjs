@@ -2,6 +2,7 @@ import { randomUUID,createHash } from 'node:crypto';
 
 export function network(db, { query, run, transaction, fail, required, whole, phone, now }) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS merchant_invoice_refunds(kind TEXT NOT NULL,invoice TEXT NOT NULL,reference TEXT NOT NULL,cents INTEGER NOT NULL,created TEXT NOT NULL,PRIMARY KEY(kind,invoice,reference));
     CREATE TABLE IF NOT EXISTS network_request_metrics(account TEXT NOT NULL REFERENCES accounts(id),kind TEXT NOT NULL,day TEXT NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(account,kind,day));
     CREATE TABLE IF NOT EXISTS buyers (
       id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id),
@@ -94,7 +95,7 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
       WHERE c.buyer=b.id AND c.created>=(SELECT MIN(created) FROM network_buyer_credit WHERE buyer=b.id)) AS credit_used`;
   function invoices(column, value) {
     return query(`SELECT i.id, i.created, b.name AS buyer_name,
-      COALESCE((SELECT SUM(cents) FROM network_invoice_entries WHERE invoice=i.id),0) AS applied,
+      COALESCE((SELECT SUM(cents) FROM network_invoice_entries WHERE invoice=i.id),0)-COALESCE((SELECT SUM(f.cents) FROM merchant_invoice_refunds f WHERE f.kind='buyer' AND f.invoice=i.id),0) AS applied,
       SUM(l.cents) AS cents, COUNT(*) AS calls, d.reason, d.opened, d.resolution, d.resolved
       FROM network_invoices i JOIN buyers b ON b.id=i.buyer
       JOIN network_invoice_lines l ON l.invoice=i.id
@@ -102,7 +103,7 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
       WHERE b.${column}=? GROUP BY i.id ORDER BY i.created DESC, i.id`, value).map(invoice => ({
       ...invoice,
       ...query("SELECT due,voided,reason AS void_reason FROM invoice_lifecycle WHERE kind='buyer' AND invoice=?",invoice.id)[0],
-      entries: query('SELECT reference, kind, cents, created FROM network_invoice_entries WHERE invoice=? ORDER BY created, reference', invoice.id),
+      entries: query("SELECT reference,kind,cents,created FROM network_invoice_entries WHERE invoice=? UNION ALL SELECT reference,'refund',-cents,created FROM merchant_invoice_refunds WHERE kind='buyer' AND invoice=? ORDER BY created,reference",invoice.id,invoice.id),
       lines: query(`SELECT c.reference, l.cents FROM network_invoice_lines l
         JOIN network_calls c ON c.id=l.call WHERE l.invoice=? ORDER BY c.created, c.id`, invoice.id)
     }));
@@ -131,7 +132,7 @@ export function network(db, { query, run, transaction, fail, required, whole, ph
       return transaction(() => {
         const [record] = query(`SELECT
           (SELECT SUM(cents) FROM network_invoice_lines WHERE invoice=i.id) AS total,
-          COALESCE((SELECT SUM(cents) FROM network_invoice_entries WHERE invoice=i.id),0) AS applied
+          COALESCE((SELECT SUM(cents) FROM network_invoice_entries WHERE invoice=i.id),0)-COALESCE((SELECT SUM(f.cents) FROM merchant_invoice_refunds f WHERE f.kind='buyer' AND f.invoice=i.id),0) AS applied
           FROM network_invoices i JOIN buyers b ON b.id=i.buyer WHERE i.id=? AND b.account=?`, invoice, account);
         if (!record) fail('Unknown buyer invoice.', 404);
         const [prior] = query('SELECT kind, cents FROM network_invoice_entries WHERE invoice=? AND reference=?', invoice, reference);

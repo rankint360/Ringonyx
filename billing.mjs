@@ -1,5 +1,6 @@
 export function initializeBilling(db) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS merchant_invoice_refunds(kind TEXT NOT NULL,invoice TEXT NOT NULL,reference TEXT NOT NULL,cents INTEGER NOT NULL,created TEXT NOT NULL,PRIMARY KEY(kind,invoice,reference));
     CREATE TABLE IF NOT EXISTS invoice_lifecycle (
       kind TEXT NOT NULL, invoice TEXT NOT NULL, due TEXT NOT NULL, voided TEXT, reason TEXT,
       PRIMARY KEY(kind,invoice)
@@ -51,7 +52,7 @@ export function billing({ query, run, transaction, id, now, fail }) {
     (SELECT COUNT(*) FROM booking_charges b WHERE b.invoice=i.id) AS bookings,
     EXISTS(SELECT 1 FROM invoice_disputes d WHERE d.invoice=i.id AND d.resolved IS NULL) AS disputed,
     ir.period, COALESCE(ir.cents,0) AS rent,
-    COALESCE((SELECT SUM(e.cents) FROM invoice_entries e WHERE e.invoice=i.id), 0) AS applied
+    COALESCE((SELECT SUM(e.cents) FROM invoice_entries e WHERE e.invoice=i.id), 0)-COALESCE((SELECT SUM(f.cents) FROM merchant_invoice_refunds f WHERE f.kind='renter' AND f.invoice=i.id),0) AS applied
     FROM invoices i JOIN renters r ON r.id=i.renter
     LEFT JOIN invoice_lines l ON l.invoice=i.id LEFT JOIN invoice_rent ir ON ir.invoice=i.id`;
   function verifyRenter(account, renter) {
@@ -67,7 +68,7 @@ export function billing({ query, run, transaction, id, now, fail }) {
         UNION ALL SELECT 'rent', i.created, r.period, r.cents, NULL FROM invoice_rent r
           JOIN invoices i ON i.id=r.invoice WHERE r.invoice=?
         ORDER BY created, kind, reference`, invoice.id, invoice.id, invoice.id),
-      entries: query('SELECT kind, cents, created FROM invoice_entries WHERE invoice=? ORDER BY created, reference', invoice.id)
+      entries: query("SELECT kind,cents,created,reference FROM invoice_entries WHERE invoice=? UNION ALL SELECT 'refund',-cents,created,reference FROM merchant_invoice_refunds WHERE kind='renter' AND invoice=? ORDER BY created,reference",invoice.id,invoice.id)
     }));
   }
   return {

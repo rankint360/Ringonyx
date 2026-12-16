@@ -5,7 +5,7 @@ export async function renderFinancialPages({request,escape:e,session,money}){
  const table=(headers,rows)=>'<div class="console-table"><table><thead><tr>'+headers.map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!rows.length?'<div class="console-empty">No records yet.</div>':'')+'</div>';
  const invoiceState=r=>r.voided?'void':r.applied>=r.cents?'paid':r.due&&r.due.slice(0,10)<today?'overdue':'unpaid',payoutState=r=>r.voided?'void':r.paid?'paid':'open';
  const download=(rows,name)=>{const url=URL.createObjectURL(new Blob([safeCSV(rows)],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url);};
- const nav='<nav class="settings-tabs no-print"><a href="/invoices">Invoices</a><a href="/payouts">Payouts</a><a href="/invoices?tab=disputes">Disputes</a></nav>';
+ const nav='<nav class="settings-tabs no-print"><a href="/invoices">Invoices</a><a href="/payouts">Payouts</a><a href="/settings/payments">Customer payments</a><a href="/invoices?tab=disputes">Disputes</a></nav>';
  root.innerHTML=nav;
  if(path==='/invoice'){
   const params=new URLSearchParams(location.search),row=data.invoices.find(i=>i.id===params.get('id')&&i.kind===params.get('kind'));if(!row)throw Error('Invoice not found.');

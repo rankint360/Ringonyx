@@ -1,3 +1,4 @@
+import {merchantPayments} from './merchant-payments.mjs';
 import {portOut} from './port-out.mjs';
 import {portEnrollment} from './port-enrollment.mjs';
 import {portSubmission} from './port-submission.mjs';
@@ -129,7 +130,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -453,6 +454,7 @@ const intelligenceJobs=intelligence(db,{query,run,transaction,required,whole,fai
 const financeJobs=financeWorkbench(db,{query,run,transaction,required,fail,now,invoices,exchange,life});
 const applicationJobs=application(db,{query,run,transaction,required,whole,phone,fail,now,write,shop,exchange,invoices,workbench,comms});
 const bidAuctions=auctions(db,{query,run,transaction,required,whole,fail,now,deliveries,exchange});
+const merchantMoney=merchantPayments(db,{query,run,transaction,fail,now,finance:financeJobs,invoices,exchange,options:{enabled:process.env.RINGONYX_STRIPE_CONNECT_ENABLED,apiKey:process.env.RINGONYX_STRIPE_SECRET_KEY,webhookSecret:process.env.RINGONYX_STRIPE_CONNECT_WEBHOOK_SECRET,origin:process.env.RINGONYX_APP_ORIGIN||'https://app.ringonyx.com',live:process.env.RINGONYX_STRIPE_LIVE==='true'}});
 const stripeMoney=stripeWallet(db,{query,run,transaction,fail,now,shop,options:{enabled:process.env.RINGONYX_STRIPE_ENABLED,apiKey:process.env.RINGONYX_STRIPE_SECRET_KEY,webhookSecret:process.env.RINGONYX_STRIPE_WEBHOOK_SECRET,origin:process.env.RINGONYX_APP_ORIGIN||'https://app.ringonyx.com',live:process.env.RINGONYX_STRIPE_LIVE==='true'}});
 const telnyxCalls=telnyxVoice(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxVoice(account),prepare:prepareTelnyx,complete,deliveries});
 const planPayments=stripePlans(db,{query,run,transaction,fail,now,shop,options:{enabled:process.env.RINGONYX_STRIPE_SUBSCRIPTIONS_ENABLED,apiKey:process.env.RINGONYX_STRIPE_SECRET_KEY,webhookSecret:process.env.RINGONYX_STRIPE_WEBHOOK_SECRET,origin:process.env.RINGONYX_APP_ORIGIN||'https://app.ringonyx.com',live:process.env.RINGONYX_STRIPE_LIVE==='true'}});
@@ -466,7 +468,7 @@ const outboundTexts=outboundMessaging(db,{query,run,transaction,fail,now,shop,de
 const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account),onInbound:id=>outboundTexts.inbound(id),onMedia:(id,account,media)=>mediaFiles.register(id,account,media)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
-  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();screeningJobs.expire();outboundTexts.expire();mediaFiles.expire();
+  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();outboundTexts.expire();mediaFiles.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);numberFees.run(account.id);
     bidAuctions.expire(account.id);
@@ -486,7 +488,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
-      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();screeningJobs.expire();outboundTexts.expire();mediaFiles.expire();
+      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();outboundTexts.expire();mediaFiles.expire();
       try { telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
@@ -512,7 +514,7 @@ const pageAliases={
 '/disputes':'/invoices?tab=disputes',
   '/settings/account':'/settings','/settings/team':'/settings?tab=team',
   '/settings/security':'/settings?tab=login',
-  '/settings/plan':'/settings?tab=billing','/settings/payments':'/invoices',
+  '/settings/plan':'/settings?tab=billing',
   '/settings/integrations':'/settings?tab=integrations','/settings/developer-legacy':'/operations'
 };
 const assets = {
@@ -561,6 +563,8 @@ const assets = {
   '/integration-workbench.js': ['integration-workbench.js','text/javascript'],
   '/settings/subscription':['index.html','text/html'],
   '/plan-checkout.js':['plan-checkout.js','text/javascript'],
+  '/merchant-payments.js':['merchant-payments.js','text/javascript'],
+  '/settings/payments':['index.html','text/html'],
   '/numbers/port':['index.html','text/html'],
   '/port-workbench.js':['port-workbench.js','text/javascript'],
   '/numbers/native':['index.html','text/html'],
@@ -722,6 +726,7 @@ const server = createServer(async (req, res) => {
       fail('Inbound voice is paused.', 503);
     }
     if (await handleVoice(req, res, pathname)) return;
+    if(pathname==='/webhooks/stripe-connect'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);return json(merchantMoney.receive(await readBody(req,250000),req.headers['stripe-signature']));}
     if(pathname==='/webhooks/stripe'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);const raw=await readBody(req,250000),wallet=stripeMoney.receive(raw,req.headers['stripe-signature']),plans=planPayments.receive(raw,req.headers['stripe-signature']);return json({received:true,wallet,plans});}
     if(pathname==='/webhooks/telnyx/ports'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);return json(portChecks.receive(await readBody(req,100000),req.headers));}
     if(pathname==='/webhooks/telnyx/voice'){if(req.method!=='POST')fail('Method not allowed.',405);if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('Expected JSON.',415);return json(telnyxCalls.receive(await readBody(req,100000),req.headers));}
@@ -764,7 +769,7 @@ const server = createServer(async (req, res) => {
       const [workspace] = query('SELECT account FROM ' + table + ' WHERE token=?', partner[2]);
       if(portalDomain&&workspace.account!==portalDomain.account)fail('Portal not found.',404);
       result.brand = brandJobs.public(workspace.account);
-      if (partner[1] === 'buyer') result.leads = leads.buyerInbox(partner[2]);
+      if (partner[1] === 'buyer'){result.leads=leads.buyerInbox(partner[2]);result.invoices=merchantMoney.links(workspace.account,'buyer',result.invoices);}
       return json(result);
     }
     const intake = /^\/api\/intake\/([\w-]+)$/.exec(pathname);
@@ -783,7 +788,7 @@ const server = createServer(async (req, res) => {
       if (!renter||portalDomain&&renter.account!==portalDomain.account) fail('Portal link not found', 404);
       const calls = query(routes.calls + ' WHERE a.renter=? AND s.account=? ORDER BY c.created DESC', renter.id, renter.account);
       for (const call of calls)for(const key of ['rule_decision','rule_revision','routing_steps','flow_trace','flow_revision','flow_terminal','group_decision','operator_note','operator_tags','disposition'])delete call[key];
-      return json({ renter: renter.name, brand: brandJobs.public(renter.account), invoices: invoices.forRenter(renter.id), calls, recordings:life.forRenter(renter.id) });
+      return json({ renter: renter.name, brand: brandJobs.public(renter.account), invoices: merchantMoney.links(renter.account,'renter',invoices.forRenter(renter.id)), calls, recordings:life.forRenter(renter.id) });
     }
     if (req.method === 'POST' && pathname === '/api/login') {
       return json(access.login(req, res, await body(req), fail, adminOrigin ? isAdmin : portalDomain?candidate=>candidate.account===portalDomain.account:undefined));
@@ -892,6 +897,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-hangup'){const result=telnyxCalls.hangup(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(pathname==='/api/ports/out'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);if(req.method==='GET')return json(portOutJobs.read(user,new URL(req.url,'http://localhost').searchParams.get('id')));}
     if(req.method==='POST'&&['/api/ports/out-attach','/api/ports/out-reconcile','/api/ports/out-decide'].includes(pathname)){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const operation=pathname.split('-').pop(),result=await portOutJobs[{attach:'attach',reconcile:'reconcile',decide:'decide'}[operation]](user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(pathname==='/api/merchant-payments'||pathname.startsWith('/api/merchant-payments/')){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);if(req.method==='GET'&&pathname==='/api/merchant-payments')return json(merchantMoney.read(user));if(req.method==='POST'){const method={'create':'create','reconcile-account':'reconcileAccount','onboard':'onboard','checkout':'checkout','reconcile-checkout':'reconcileCheckout','refund':'refund','reconcile-refund':'reconcileRefund'}[pathname.split('/').pop()];if(!method)fail('Unknown merchant payment operation.',404);const result=await merchantMoney[method](user,await body(req));ops.audit(user,pathname);return json(result);}}
     if(pathname==='/api/ports/enrollment'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);if(req.method==='GET')return json(portEnroll.read(user,new URL(req.url,'http://localhost').searchParams.get('id')));if(req.method==='POST'){const result=await portEnroll.enroll(user,await body(req));ops.audit(user,pathname);return json(result);}}
     if(pathname==='/api/ports/submission'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);if(req.method==='GET')return json(portSubmit.read(user,new URL(req.url,'http://localhost').searchParams.get('id')));if(req.method==='POST'){const result=await portSubmit.submit(user,await body(req));ops.audit(user,pathname);return json(result);}}
     if(req.method==='POST'&&pathname==='/api/ports/submission-reconcile'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await portSubmit.reconcile(user,await body(req));ops.audit(user,pathname);return json(result);}
@@ -1065,6 +1071,7 @@ const server = createServer(async (req, res) => {
           FROM invoice_lines l JOIN invoices i ON i.id=l.invoice JOIN scope x ON x.account=i.account
         UNION ALL SELECT e.created, 'Renter invoice ' || e.kind, i.id, e.reference, e.cents, 'invoice'
           FROM invoice_entries e JOIN invoices i ON i.id=e.invoice JOIN scope x ON x.account=i.account
+        UNION ALL SELECT f.created,'Renter invoice refund',i.id,f.reference,-f.cents,'invoice' FROM merchant_invoice_refunds f JOIN invoices i ON i.id=f.invoice JOIN scope x ON x.account=i.account WHERE f.kind='renter'
         UNION ALL SELECT b.created, 'Booking verified', b.call, b.reference, b.cents, 'call'
           FROM booking_charges b JOIN scope x ON x.account=b.account
         UNION ALL SELECT l.created, 'Web lead captured', l.id, l.source, NULL, 'web'
@@ -1087,6 +1094,7 @@ const server = createServer(async (req, res) => {
         UNION ALL SELECT e.created, 'Buyer invoice ' || e.kind, i.id, e.reference, e.cents, 'invoice'
           FROM network_invoice_entries e JOIN network_invoices i ON i.id=e.invoice
           JOIN buyers b ON b.id=i.buyer JOIN scope x ON x.account=b.account
+        UNION ALL SELECT f.created,'Buyer invoice refund',i.id,f.reference,-f.cents,'invoice' FROM merchant_invoice_refunds f JOIN network_invoices i ON i.id=f.invoice JOIN buyers b ON b.id=i.buyer JOIN scope x ON x.account=b.account WHERE f.kind='buyer'
         ORDER BY time DESC, channel, reference, event LIMIT 200`, user.account));
     }
     if (req.method === 'POST' && pathname.startsWith('/api/')) {

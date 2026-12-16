@@ -1,3 +1,4 @@
+import {renderMerchantPayments} from './merchant-payments.js';
 import {renderMessageMedia} from './message-media.js';
 import {renderOutboundMessaging} from './outbound-messaging.js';
 import {renderPlanCheckout} from './plan-checkout.js';
@@ -89,6 +90,7 @@ function invoiceList(invoices) {
       · ${invoice.calls} qualified calls · <strong>${money(invoice.cents)}</strong>
       · Balance ${money(invoice.voided ? 0 : invoice.cents - invoice.applied)}
       ${invoice.voided ? ' · Void · ' + escape(invoice.void_reason) : ''}
+      ${invoice.payment_url ? '<a href="'+escape(invoice.payment_url)+'" target="_blank" rel="noopener noreferrer">Pay invoice securely</a>' : ''}
       ${invoice.bookings ? ' · Bookings ' + invoice.bookings : ''}
       ${invoice.disputed ? ' · Disputed' : ''}
       ${invoice.period ? ' · ' + escape(invoice.period) + ' rent ' + money(invoice.rent) : ''}
@@ -128,7 +130,7 @@ function networkInvoices(invoices) {
     `<details><summary>${escape(invoice.buyer_name)} · ${escape(new Date(invoice.created).toLocaleDateString())}
       · ${invoice.calls} calls · ${money(invoice.cents)} · Due ${money(invoice.voided ? 0 : invoice.cents - invoice.applied)}</summary>
       ${invoice.voided ? '<p>Void · '+escape(invoice.void_reason)+'</p>' : ''}
-      <p>Invoice ${escape(invoice.id)}</p>
+      <p>Invoice ${escape(invoice.id)}</p>${invoice.payment_url ? '<a href="'+escape(invoice.payment_url)+'" target="_blank" rel="noopener noreferrer">Pay invoice securely</a>' : ''}
       ${invoice.reason ? '<p>Dispute ' + (invoice.resolved ? 'resolved' : 'open') + ' · ' + escape(invoice.reason) + '</p>' : ''}
       ${invoice.resolution ? '<p>Resolution · ' + escape(invoice.resolution) + '</p>' : ''}
       <ul>${invoice.lines.map(line =>
@@ -287,6 +289,7 @@ async function renderContent() {
     <p>${escape(session.email)} · ${escape(session.role)}</p></div>
     <form id="sign-out"><button>Sign out</button></form></div>
     <p><a href="/app">Rentals and billing</a> · <a href="/activity">Activity</a> · <a href="/communications">Communications</a> · <a href="/network">Buyer and publisher network</a> · <a href="/leads">Web leads</a> · <a href="/analytics">Analytics</a> · <a href="/operations">Operations</a></p><div id="dashboard"></div>`;
+  if(await renderMerchantPayments({request,escape,session,money}))return;
   if(await renderDevelopers({request,escape,session}))return;
   if(await renderBranding({request,escape,session}))return;
   if(await renderPhoneApp({request,escape,session}))return;
