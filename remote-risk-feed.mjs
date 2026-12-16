@@ -1,0 +1,40 @@
+import {randomUUID,createHash} from 'node:crypto';
+import {lookup} from 'node:dns/promises';
+import {publicMediaIPv4} from './message-media.mjs';
+import {fetchPinnedRecording} from './twilio-recordings.mjs';
+export function remoteRiskFeed(db,{query,run,transaction,fail,now,authorize,feed,options={}}){
+ db.exec(`CREATE TABLE IF NOT EXISTS remote_risk_imports(id TEXT PRIMARY KEY,reference TEXT UNIQUE NOT NULL,expected TEXT NOT NULL,config_hash TEXT NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL,lease TEXT,lease_until TEXT,feed TEXT REFERENCES platform_risk_feeds(id),actor TEXT NOT NULL,error TEXT,created TEXT NOT NULL,updated TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS remote_risk_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,operation TEXT NOT NULL REFERENCES remote_risk_imports(id),number INTEGER NOT NULL,state TEXT NOT NULL,created TEXT NOT NULL,UNIQUE(operation,number));`);
+ const digest=value=>createHash('sha256').update(value).digest('hex');
+ const admin=user=>{if(!authorize(user))fail('Platform administrator access required.',403);};
+ function config(){
+  const raw=options.configuration?.()||{enabled:process.env.RINGONYX_RISK_FEED_ENABLED==='true',url:process.env.RINGONYX_RISK_FEED_URL,hosts:process.env.RINGONYX_RISK_FEED_HOSTS,token:process.env.RINGONYX_RISK_FEED_TOKEN};
+  if(raw.enabled!==true||typeof raw.url!=='string'||typeof raw.hosts!=='string')return null;
+  let url;try{url=new URL(raw.url);}catch{return null;}
+  if(url.protocol!=='https:'||url.username||url.password||url.port||url.hash||url.search||url.href.length>2000||!raw.hosts.split(',').map(v=>v.trim()).includes(url.hostname)||raw.token!=null&&(typeof raw.token!=='string'||raw.token.length>8000||/[\r\n]/.test(raw.token)))return null;
+  return {url,token:raw.token||'',hash:digest(JSON.stringify([url.href,raw.hosts,raw.token||'']))};
+ }
+ function own(id){const row=query('SELECT * FROM remote_risk_imports WHERE id=?',id)[0];if(!row)fail('Unknown remote risk import.',404);return row;}
+ function safe(row){return {id:row.id,reference:row.reference,expected:row.expected,state:row.state,attempts:row.attempts,feed:row.feed,actor:row.actor,error:row.error,created:row.created,updated:row.updated};}
+ return {
+  read(user){admin(user);const c=config();return {configured:Boolean(c),hostname:c?.url.hostname||'',operations:query('SELECT * FROM remote_risk_imports ORDER BY rowid DESC LIMIT 100').map(row=>({...safe(row),history:query('SELECT number,state,created FROM remote_risk_attempts WHERE operation=? ORDER BY number',row.id)}))};},
+  prepare(user,data){admin(user);if(data.consent!==true||typeof data.reference!=='string'||!data.reference.trim()||data.reference.length>120||typeof data.sha256!=='string'||!/^[a-f0-9]{64}$/.test(data.sha256))fail('Authorize a version reference and exact lowercase SHA-256 digest.');const c=config();if(!c)fail('Remote risk-feed ingestion is not configured.',503);
+   return transaction(()=>{const prior=query('SELECT * FROM remote_risk_imports WHERE reference=?',data.reference.trim())[0];if(prior){if(prior.expected!==data.sha256||prior.config_hash!==c.hash)fail('Remote import reference conflict.',409);return safe(prior);}const id=randomUUID();run("INSERT INTO remote_risk_imports VALUES (?,?,?,?,'prepared',0,NULL,NULL,NULL,?,NULL,?,?)",id,data.reference.trim(),data.sha256,c.hash,user.email||user.id||'platform admin',now(),now());return safe(own(id));});
+  },
+  cancel(user,data){admin(user);return transaction(()=>{const row=own(data.id);if(row.state==='staged')fail('A staged version must be managed in the feed version list.',409);if(row.state==='canceled')return safe(row);run("UPDATE remote_risk_imports SET state='canceled',lease=NULL,lease_until=NULL,updated=? WHERE id=?",now(),row.id);run("UPDATE remote_risk_attempts SET state='canceled' WHERE operation=? AND state='fetching'",row.id);return safe(own(row.id));});},
+  async retrieve(user,data){admin(user);if(data.confirm!==true)fail('Explicitly confirm this remote download.');const c=config();if(!c)fail('Remote risk-feed ingestion is not configured.',503);
+   const claim=transaction(()=>{const row=own(data.id);if(row.state==='staged')return {done:safe(row)};if(row.state==='canceled')fail('This remote import was canceled.',409);if(row.config_hash!==c.hash)fail('Remote source configuration changed. Prepare a new reference.',409);if(row.attempts>=5)fail('Remote import attempt limit reached. Review the source before preparing a new version.',409);if(row.state==='fetching'&&row.lease_until>now())fail('This version is already being fetched.',409);run("UPDATE remote_risk_attempts SET state='interrupted' WHERE operation=? AND state='fetching'",row.id);if(query("SELECT COUNT(*) AS n FROM remote_risk_imports WHERE state='fetching' AND lease_until>? AND id<>?",now(),row.id)[0].n>=2)fail('Remote feed ingestion is busy.',429);const lease=randomUUID();run("UPDATE remote_risk_imports SET state='fetching',attempts=attempts+1,lease=?,lease_until=?,error=NULL,updated=? WHERE id=?",lease,new Date(Date.parse(now())+60000).toISOString(),now(),row.id);run("INSERT INTO remote_risk_attempts(operation,number,state,created) VALUES (?,?,'fetching',?)",row.id,row.attempts+1,now());return {row:own(row.id),lease};});if(claim.done)return claim.done;
+   try{
+    let timer;const answers=await Promise.race([(options.lookup||lookup)(c.url.hostname,{family:4,all:true}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('DNS timeout')),10000);timer.unref?.();})]).finally(()=>clearTimeout(timer));
+    if(!Array.isArray(answers)||!answers.length||answers.some(a=>!publicMediaIPv4(a.address)))fail('Remote feed must resolve only to public IPv4.',403);
+    const latest=own(claim.row.id);if(latest.state!=='fetching'||latest.lease!==claim.lease||config()?.hash!==c.hash)fail('Remote import authorization changed.',409);
+    const response=await(options.fetch||fetchPinnedRecording)(c.url,answers[0].address,{Accept:'application/json',...(c.token?{Authorization:'Bearer '+c.token}:{})},5000000);
+    if(response.status!==200)fail('Remote feed must return HTTP 200 without redirects.',502);const mime=String(response.headers?.['content-type']||'').split(';')[0].trim().toLowerCase();if(mime!=='application/json'&&!/^application\/[a-z0-9.-]+\+json$/.test(mime))fail('Remote feed must return JSON.',415);
+    const bytes=Buffer.from(response.bytes);if(!bytes.length||bytes.length>5000000||digest(bytes)!==claim.row.expected)fail('Remote feed size or SHA-256 does not match the reviewed artifact.',409);
+    let body;try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}catch{fail('Remote feed must be valid UTF-8 JSON.',502);}
+    if(!body||typeof body!=='object'||Array.isArray(body)||body.reference!==claim.row.reference)fail('Remote feed version identity mismatch.',409);
+    return transaction(()=>{admin(user);const current=own(claim.row.id);if(current.state!=='fetching'||current.lease!==claim.lease||config()?.hash!==c.hash)fail('Remote import authorization changed.',409);const staged=feed.stage(user,{reference:body.reference,source:body.source,rows:body.rows});run("UPDATE remote_risk_imports SET state='staged',feed=?,lease=NULL,lease_until=NULL,error=NULL,updated=? WHERE id=?",staged.id,now(),current.id);run("UPDATE remote_risk_attempts SET state='staged' WHERE operation=? AND number=?",current.id,current.attempts);return safe(own(current.id));});
+   }catch(error){transaction(()=>{const current=own(claim.row.id);if(current.state!=='fetching'||current.lease!==claim.lease)return;run("UPDATE remote_risk_imports SET state='failed',lease=NULL,lease_until=NULL,error='Download failed. Review source identity, digest, bounds and row validation.',updated=? WHERE id=?",now(),current.id);run("UPDATE remote_risk_attempts SET state='failed' WHERE operation=? AND number=?",current.id,current.attempts);});throw Object.assign(Error('Remote risk import failed. Review source identity, digest, bounds and row validation.'),{status:400});}
+  }
+ };
+}

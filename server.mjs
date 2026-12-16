@@ -1,3 +1,5 @@
+import {flowExperiments} from './flow-experiments.mjs';
+import {remoteRiskFeed} from './remote-risk-feed.mjs';
 import {telnyxLegEvents} from './telnyx-leg-events.mjs';
 import {rtbReport} from './rtb-report.mjs';
 import {merchantEvidenceFiles} from './merchant-evidence-files.mjs';
@@ -152,7 +154,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/message-uploads.js','/crm-delivery.js','/ad-conversions.js','/ai-insights.js','/platform-risk.js','/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js','/wallet-card.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/flow-experiments.js','/message-uploads.js','/crm-delivery.js','/ad-conversions.js','/ai-insights.js','/platform-risk.js','/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js','/wallet-card.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -524,6 +526,7 @@ const adJobs=adConversions(db,{query,run,fail,now});
 const adChanges=adAdjustments(db,{query,run,transaction,fail,now,enqueue:(...args)=>deliveries.enqueue(...args)});
 const riskJobs=riskProvider(db,{query,run,transaction,fail,now,deliveries,configuration:account=>deliveries.riskScreening(account)});
 const riskFeedJobs=platformRiskFeed(db,{query,run,transaction,fail,now,authorize:isAdmin});
+const remoteFeedJobs=remoteRiskFeed(db,{query,run,transaction,fail,now,authorize:isAdmin,feed:riskFeedJobs});
 const screeningJobs=screening(db,{query,run,transaction,fail,required,now,provider:riskJobs,feed:riskFeedJobs});
 const rulePlans=routingRules(db,{query,run,transaction,fail,now,workbench});
 const flowPlans=flows(db,{query,run,transaction,fail,required,now,workbench});
@@ -560,6 +563,7 @@ const buyerLinks=buyerConnections(db,{query,run,fail,now});
 const auctionReports=rtbReport(db,{query,fail,now});
 const telnyxTimings=telnyxLegEvents(db,{query,run,fail,now});
 const reportPages=reportPaging(db,{query,fail,localSQL:routes.calls});
+const experimentReports=flowExperiments(db,{query,fail});
 const conversationInsights=aiInsights(db,{query,fail});
 const mediaFiles=messageMedia(db,{query,run,transaction,fail,now});
 const uploadFiles=messageUploads(db,{query,run,transaction,fail,now});
@@ -721,6 +725,7 @@ const assets = {
   '/dialer': ['index.html', 'text/html'],
   '/messages/media':['index.html','text/html'],
   '/platform-risk.js':['platform-risk.js','text/javascript'],
+  '/flow-experiments.js':['flow-experiments.js','text/javascript'],
   '/message-media.js':['message-media.js','text/javascript'],
   '/messages/outbox':['index.html','text/html'],
   '/outbound-messaging.js':['outbound-messaging.js','text/javascript'],
@@ -932,8 +937,9 @@ const server = createServer(async (req, res) => {
     if(portalDomain&&user.account!==portalDomain.account)fail('Unknown portal account.',403);
     if (pathname === '/api/admin') {
       if (!isAdmin(user)) fail('Platform administrator access required.', 403);
+      if(req.method==='GET'){const params=Object.fromEntries(new URL(req.url,'http://localhost').searchParams);if(params.riskFeedRows)return json(riskFeedJobs.rows(user,{...params,id:params.riskFeedRows}));if(params.riskFeedCsv)return streamCSV(res,riskFeedJobs.exportRows(user,{...params,id:params.riskFeedCsv}),'ringonyx-risk-feed.csv');if(params.feedVersionPage)return json({...riskFeedJobs.read(user,{page:params.feedVersionPage}),remote:remoteFeedJobs.read(user)});}
       if (req.method === 'GET') return json({
-        riskFeed:riskFeedJobs.read(user),
+        riskFeed:{...riskFeedJobs.read(user),remote:remoteFeedJobs.read(user)},
         stripe:stripeMoney.platform(),
         providers:deliveries.providers,
         connections:query("SELECT c.account,c.provider,c.endpoint,c.enabled,c.secret IS NOT NULL AS hasSecret,c.updated,COALESCE(m.mode,'gateway') AS mode FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider ORDER BY c.account,c.provider"),
@@ -953,6 +959,7 @@ const server = createServer(async (req, res) => {
       });
       if (req.method !== 'POST') fail('Method not allowed.', 405);
       const data = await body(req,6000000);
+      if(['risk-remote-prepare','risk-remote-retrieve','risk-remote-cancel'].includes(data.action)){const method={'risk-remote-prepare':'prepare','risk-remote-retrieve':'retrieve','risk-remote-cancel':'cancel'}[data.action],result=await remoteFeedJobs[method](user,data);ops.audit(user,'platform/'+data.action);return json(result);}
       if(['risk-stage','risk-activate','risk-deactivate'].includes(data.action)){const result=riskFeedJobs[{ 'risk-stage':'stage','risk-activate':'activate','risk-deactivate':'deactivate' }[data.action]](user,data);ops.audit(user,'platform/'+data.action);return json(result);}
       if(data.action==='stripe-refund'){const result=await stripeMoney.refund({...data,cents:whole(data.cents,100000000)});ops.audit(user,'platform/stripe-refund');return json(result);}
       return json(transaction(() => {
@@ -1084,6 +1091,8 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/finance-workbench')return json(financeJobs.read(user.account));
     if(req.method==='POST'&&pathname.startsWith('/api/finance-workbench/')){const result=financeJobs.write(user,pathname.slice('/api/finance-workbench/'.length),await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/number-overview')return json(query(`SELECT s.*,COALESCE(m.quarantined,0) AS quarantined,COALESCE(m.monthly_cents,0) AS monthly_cents,r.name AS renter_name,COALESCE((SELECT b.name FROM setup_projects p JOIN buyers b ON b.id=p.party WHERE p.site=s.id AND p.kind='buyer' ORDER BY p.created DESC LIMIT 1),'') AS buyer_name,(SELECT group_concat(label,', ') FROM site_routes WHERE site=s.id) AS phones,(SELECT MAX(created) FROM calls WHERE site=s.id) AS last_call,(SELECT COUNT(*) FROM calls WHERE site=s.id AND created>=?) AS recent_calls,(SELECT COUNT(*) FROM inbound_messages WHERE site=s.id) AS texts,(SELECT g.name FROM site_target_groups l JOIN target_groups g ON g.id=l.group_id WHERE l.site=s.id) AS target_group,(SELECT r.name FROM site_routing_rules b JOIN routing_rules r ON r.id=b.rule WHERE b.site=s.id) AS routing_rule,(SELECT f.name FROM site_flows l JOIN call_flows f ON f.id=l.flow WHERE l.site=s.id) AS flow FROM sites s LEFT JOIN number_management m ON m.site=s.id LEFT JOIN assignments a ON a.site=s.id AND a.ended IS NULL LEFT JOIN renters r ON r.id=a.renter WHERE s.account=? ORDER BY s.name`,new Date(Date.now()-30*86400000).toISOString(),user.account));
+    if(req.method==='GET'&&pathname==='/api/flow-experiments')return json(experimentReports.read(user.account,Object.fromEntries(new URL(req.url,'http://localhost').searchParams)));
+    if(req.method==='GET'&&pathname==='/api/flow-experiments.csv')return streamCSV(res,experimentReports.export(user.account,Object.fromEntries(new URL(req.url,'http://localhost').searchParams)),'ringonyx-flow-experiments.csv');
     if(req.method==='GET'&&pathname==='/api/rtb-report')return json(auctionReports.read(user.account,Object.fromEntries(new URL(req.url,'http://localhost').searchParams)));
     if(req.method==='GET'&&pathname==='/api/rtb-report.csv')return streamCSV(res,auctionReports.export(user.account,Object.fromEntries(new URL(req.url,'http://localhost').searchParams)),'ringonyx-bidding.csv');
     if(req.method==='GET'&&pathname==='/api/rtb-metrics')return json({requests:query('SELECT kind,day,count FROM network_request_metrics WHERE account=? ORDER BY day DESC',user.account),auctions:bidAuctions.read(user.account),targets:query(`SELECT t.auction,t.buyer,b.name,r.cents,r.timely,j.state,j.error FROM auction_targets t JOIN auctions a ON a.id=t.auction JOIN buyers b ON b.id=t.buyer LEFT JOIN auction_bids r ON r.auction=t.auction AND r.buyer=t.buyer LEFT JOIN delivery_jobs j ON j.reference=t.auction || ':' || t.buyer AND j.provider='bidding' AND j.account=a.account WHERE a.account=? ORDER BY a.created DESC LIMIT 5000`,user.account)});
