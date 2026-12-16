@@ -1,3 +1,4 @@
+import {twilioRecordings} from './twilio-recordings.mjs';
 import {crmDelivery} from './crm-delivery.mjs';
 import {adConversions,carrierAdIdentity} from './ad-conversions.mjs';
 import {twilioSequential} from './twilio-sequential.mjs';
@@ -392,6 +393,9 @@ function complete(id, data, account) {
   return {cents,...(buyerSettlement?{buyerCents:buyerSettlement.revenue}:{})};
 }
 const twilioRoutes=twilioSequential(db,{query,run,transaction,fail,now,complete,
+ recordingNotice:site=>process.env.RINGONYX_TWILIO_RECORDING_ENABLED==='true'?query('SELECT disclosure FROM recording_settings WHERE site=? AND enabled=1',site.id)[0]?.disclosure??null:null,
+ recordingAllowed:session=>process.env.RINGONYX_TWILIO_RECORDING_ENABLED==='true'&&query('SELECT disclosure FROM recording_settings WHERE site=? AND enabled=1',session.site)[0]?.disclosure===session.recording_disclosure,
+ onRecording:(token,params)=>twilioMedia.receive(token,params),
  permit:(session,attempt)=>{
   if(query("SELECT key FROM platform_settings WHERE key='voice' AND value='paused'").length||query('SELECT site FROM number_management WHERE site=? AND quarantined=1',session.site).length||query('SELECT value FROM caller_lists WHERE account=? AND value=? AND blocked=1',session.account,session.caller).length||screeningJobs.route(session.account,session.site,session.caller)?.blocked)return false;
   const policy=policies.gate(session.account,session.site,{caller:session.caller});if(policy.closed&&policy.policy?.fallback!==attempt.destination)return false;
@@ -483,6 +487,7 @@ const screeningJobs=screening(db,{query,run,transaction,fail,required,now,provid
 const rulePlans=routingRules(db,{query,run,transaction,fail,now,workbench});
 const flowPlans=flows(db,{query,run,transaction,fail,required,now,workbench});
 const life = lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries,scheduled:(account,kind,party)=>scheduleJobs.enabled(account,kind,party) });
+const twilioMedia=twilioRecordings(db,{query,run,transaction,fail,now,life,configuration:()=>process.env.TWILIO_ACCOUNT_SID&&process.env.TWILIO_AUTH_TOKEN?{sid:process.env.TWILIO_ACCOUNT_SID,token:process.env.TWILIO_AUTH_TOKEN}:null});
 const numbers = numberWorkflows(db,{query,run,transaction,required,whole,fail,now,shop,deliveries,addSite,
   enable:(site,source)=>enableNumber(db,site,source)});
 const portCases=portWorkbench(db,{query,run,transaction,fail,now});
@@ -513,7 +518,7 @@ const outboundTexts=outboundMessaging(db,{query,run,transaction,fail,now,shop,de
 const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account),onInbound:id=>outboundTexts.inbound(id),onMedia:(id,account,media)=>mediaFiles.register(id,account,media)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
-  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();
+  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();twilioMedia.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);numberFees.run(account.id);
     bidAuctions.expire(account.id);
@@ -534,7 +539,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
-      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();
+      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();twilioMedia.expire();
       try { telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
@@ -981,6 +986,8 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/native-numbers')return json({...nativeNumbers.read(user.account),billing:numberFees.read(user.account)});
     if(req.method==='POST'&&pathname==='/api/native-numbers/submit'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.submit(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/native-numbers/reconcile'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.reconcile(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/voice/twilio-recordings')return json(twilioMedia.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
+    if(req.method==='POST'&&pathname==='/api/voice/twilio-recording-fetch')return json(await twilioMedia.retrieve(user,await body(req)));
     if(req.method==='GET'&&pathname==='/api/voice/twilio-attempts')return json(twilioRoutes.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='GET'&&pathname==='/api/voice/telnyx')return json(telnyxCalls.read(user.account));
     if(req.method==='POST'&&pathname==='/api/voice/telnyx-bind'){const result=telnyxCalls.bind(user,await body(req));ops.audit(user,pathname);return json(result);}

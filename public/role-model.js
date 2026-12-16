@@ -11,6 +11,7 @@ export function capability(path,detail={}){
  if(/^operations\/(key|revoke|signing-key|webhook-preview)$/.test(path))return 'developers';
  if(path==='messaging/media-retention')return 'settings';
  if(path.startsWith('messaging/'))return 'calls';
+ if(path==='voice/twilio-recording-fetch')return 'calls';
  if(path==='voice/telnyx-hangup')return 'calls';
  if(path==='screening/feed-policy')return 'settings';
  if(path==='screening/provider-policy')return 'settings';

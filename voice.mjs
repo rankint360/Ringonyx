@@ -58,20 +58,20 @@ export function voiceHandler({ query, run, transaction, arrive, complete, fail, 
     const expected = createHmac('sha1', token).update(payload).digest();
     const signature = Buffer.from(String(req.headers['x-twilio-signature'] || ''), 'base64');
     if (signature.length !== expected.length || !timingSafeEqual(signature, expected)) fail('Invalid carrier signature.', 403);
-    for (const field of ['CallSid', 'AccountSid', 'To', 'From', 'Digits', 'DialCallStatus', 'DialCallDuration','DialCallSid','ParentCallSid','DialBridged']) {
+    for (const field of ['CallSid', 'AccountSid', 'To', 'From', 'Digits', 'DialCallStatus', 'DialCallDuration','DialCallSid','ParentCallSid','DialBridged','RecordingSid','RecordingUrl','RecordingStatus','RecordingDuration','RecordingChannels']) {
       if (params.getAll(field).length > 1) fail('Ambiguous carrier form.', 400);
     }
     if (params.get('AccountSid') !== sid || !callSid(params.get('CallSid'))) fail('Unexpected carrier account or call.', 403);
     return params;
   }
   return async function handle(req, res, pathname) {
-    const attempt=/^\/webhooks\/twilio\/voice\/(attempt|screen|accept)\/([a-f0-9-]{36})$/.exec(pathname);
+    const attempt=/^\/webhooks\/twilio\/voice\/(attempt|screen|accept|record-consent|recording)\/([a-f0-9-]{36})$/.exec(pathname);
     if (pathname !== inboundPath && pathname !== completionPath && pathname!==challengePath&&!attempt) return false;
     if (req.method !== 'POST') fail('Method not allowed.', 405);
     const params = await signedForm(req, pathname);
     const providerId = params.get('CallSid');
     const reply = transaction(() => {
-      if(attempt){if(!sequential)fail('Carrier route executor is unavailable.',503);return attempt[1]==='attempt'?sequential.finish(attempt[2],params):sequential.screen(attempt[2],params,attempt[1]==='accept');}
+      if(attempt){if(!sequential)fail('Carrier route executor is unavailable.',503);return attempt[1]==='attempt'?sequential.finish(attempt[2],params):attempt[1]==='record-consent'?sequential.consent(attempt[2],params):attempt[1]==='recording'?sequential.recording(attempt[2],params):sequential.screen(attempt[2],params,attempt[1]==='accept');}
       const [known] = query(`SELECT cc.*, s.account FROM carrier_calls cc
         LEFT JOIN calls c ON c.id=cc.call LEFT JOIN sites s ON s.id=c.site WHERE cc.sid=?`, providerId);
       if(pathname===challengePath){const pending=query('SELECT * FROM voice_challenges WHERE sid=?',providerId)[0];if(!known?.call||!pending)fail('Unknown caller challenge.',404);if(pending.reply)return pending.reply;const passed=params.get('Digits')==='1',reply=passed?pending.dial_reply:hangup;onChallenge(known.account,known.call,passed?'passed':'blocked');run('UPDATE voice_challenges SET result=?,reply=? WHERE sid=?',passed?'passed':'blocked',reply,providerId);return reply;}
@@ -96,7 +96,7 @@ export function voiceHandler({ query, run, transaction, arrive, complete, fail, 
         ? response('<Dial answerOnBridge="true" method="POST" timeout="25" action="' +
           xml(base + completionPath) + '"><Number>' + xml(call.destination) + '</Number></Dial>')
         : response('<Say>This number has no available destination.</Say><Hangup/>'));
-      const protectedCall=call.destination&&(!sequentialAnswer||sequentialAnswer.includes('<Dial'))&&challenge(site.account,site.id),answer=protectedCall?response('<Gather numDigits="1" timeout="8" actionOnEmptyResult="true" method="POST" action="'+xml(base+challengePath)+'"><Say>Please press one to connect your call.</Say></Gather><Hangup/>'):dialAnswer;
+      const protectedCall=call.destination&&(!sequentialAnswer||/<(Dial|Gather)\b/.test(sequentialAnswer))&&challenge(site.account,site.id),answer=protectedCall?response('<Gather numDigits="1" timeout="8" actionOnEmptyResult="true" method="POST" action="'+xml(base+challengePath)+'"><Say>Please press one to connect your call.</Say></Gather><Hangup/>'):dialAnswer;
       if(protectedCall){run("INSERT INTO voice_challenges VALUES (?,?,?,'pending',NULL)",providerId,call.id,dialAnswer);onChallenge(site.account,call.id,'pending');}
       run('INSERT INTO carrier_calls VALUES (?, ?, ?, ?)', providerId, call.id, call.destination, answer);
       return answer;
