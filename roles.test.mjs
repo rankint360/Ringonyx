@@ -9,7 +9,7 @@ test('workspace role matrix is enforced on the server, retains owner-only contro
  for(const role of Object.keys(members))assert.equal((await api(members[role],'workspace-tools')).commerce.restricted,true);
  for(const role of Object.keys(members))await api(members[role],'workspace-tools/commerce/trial',{plan:'individual'},403);
  await api(members.manager,'management/invite',{email:'blocked@example.test',role:'admin'},403);await api(members.finance,'management/business',{name:'No',timezone:'UTC'},403);
- for(const role of Object.keys(members)){await api(members[role],'screening/provider-policy',{required:false},403);await api(members[role],'screening/feed-policy',{enabled:false},403);await api(members[role],'messaging/attachment-forward-policy',{site:site.id,enabled:false,maxCents:10,dailyCents:100},403);}
+ for(const role of Object.keys(members)){await api(members[role],'migration/discover',{token:'fixture-not-used',collection:'accounts'},403);await api(members[role],'screening/provider-policy',{required:false},403);await api(members[role],'screening/feed-policy',{enabled:false},403);await api(members[role],'messaging/attachment-forward-policy',{site:site.id,enabled:false,maxCents:10,dailyCents:100},403);}
  await api(owner,'screening/provider-policy',{required:false});await api(owner,'screening/feed-policy',{enabled:false});await api(owner,'messaging/attachment-forward-policy',{site:site.id,enabled:false,maxCents:10,dailyCents:100});
  await api(members.admin,'management/business',{name:'Admin configured',timezone:'UTC',terms:''});
  await api(members.admin,'management/transfer',{id:'x',current:password},403);
