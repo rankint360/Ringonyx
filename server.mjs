@@ -1,3 +1,4 @@
+import {adConversions,carrierAdIdentity} from './ad-conversions.mjs';
 import {twilioSequential} from './twilio-sequential.mjs';
 import {platformRiskFeed} from './platform-risk-feed.mjs';
 import {riskProvider} from './risk-provider.mjs';
@@ -136,7 +137,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/platform-risk.js','/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js','/wallet-card.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/ad-conversions.js','/platform-risk.js','/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js','/wallet-card.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -424,8 +425,13 @@ function queueEvent(account,event) {
   }
   const targets=event.type==='lead.delivered' ? ['webhook','lead-delivery','hubspot','salesforce','slack'] :
     event.type==='lead.captured' ? ['webhook','hubspot','salesforce'] : ['webhook','google-ads','meta','hubspot','salesforce','slack'];
-  for (const connection of query('SELECT provider FROM integration_connections WHERE account=? AND enabled=1',account)) {
-    if (targets.includes(connection.provider)) deliveries.enqueue(account,connection.provider,event.id,event);
+  for(const connection of query("SELECT c.provider,COALESCE(m.mode,'gateway') AS mode FROM integration_connections c LEFT JOIN integration_modes m ON m.account=c.account AND m.provider=c.provider WHERE c.account=? AND c.enabled=1",account)){
+    if(!targets.includes(connection.provider))continue;
+    if(connection.mode==='native'&&['google-ads','meta'].includes(connection.provider)){
+      if(event.type!=='call.completed'||event.call?.outcome!=='answered'||!Number.isSafeInteger(event.call.revenueCents)||event.call.revenueCents<=0||!query('SELECT call FROM carrier_calls WHERE call=? UNION SELECT call FROM telnyx_voice_calls WHERE call=?',event.call.id,event.call.id).length)continue;
+      if(connection.provider==='google-ads'&&!['gclid','wbraid','gbraid'].some(key=>typeof event.attribution?.[key]==='string'&&event.attribution[key]))continue;
+      deliveries.enqueue(account,connection.provider,event.id,{...event,created:now()});
+    }else deliveries.enqueue(account,connection.provider,event.id,event);
   }
 }
 const leads = webLeads(db, { query, run, transaction, required, phone, whole, fail, now,onEvent:queueEvent });
@@ -449,12 +455,13 @@ const permissions=workspaceRoles(db,{query,run,fail});
 const manager = management(db, { query, run, transaction, required, fail, now });
 const shop = commerce(db, { query, run, transaction, required, whole, fail, now });
 const deliveries = delivery(db, { query, run, transaction, required, fail, now },{onResult(result,account) {
+  if(result.type==='ad-conversion')return adJobs.accept(account,result);
   if(result.type==='screening')return riskJobs.accept(account,result.request,result.result);
   if(result.type==='sms')return outboundTexts.accept(account,result.request,result.message);
   const table=result.type==='carrier'?'carrier_requests':result.type==='bid'?'auctions':'intelligence_requests';
   if (!query('SELECT id FROM '+table+' WHERE id=? AND account=?',result.request,account).length) fail('Unknown provider request.',404);
   return result.type==='carrier'?numbers.event(result):result.type==='bid'?bidAuctions.event(result):intelligenceJobs.event(result);
-},screeningAllowed:(account,id)=>riskJobs.allowed(account,id),outboundMessageAllowed:(account,id)=>outboundTexts.allowed(account,id),beforeOutboundDispatch:(account,id)=>outboundTexts.beforeDispatch(account,id),outboundFailure:(account,id,status)=>outboundTexts.failure(account,id,status),carrierCommandAllowed:(account,call,command)=>telnyxCalls.allowed(account,call,command),buyerConnection:(account,id)=>buyerLinks.get(account,id),recording:(account,id)=>life.recording(account,id),phoneSubscription:(account,id)=>phoneJobs.subscription(account,id),expirePush:(account,id)=>phoneJobs.expire(account,id),emailBrand:account=>brandJobs.public(account)});
+},adCall:(account,id)=>carrierAdIdentity(query,account,id),screeningAllowed:(account,id)=>riskJobs.allowed(account,id),outboundMessageAllowed:(account,id)=>outboundTexts.allowed(account,id),beforeOutboundDispatch:(account,id)=>outboundTexts.beforeDispatch(account,id),outboundFailure:(account,id,status)=>outboundTexts.failure(account,id,status),carrierCommandAllowed:(account,call,command)=>telnyxCalls.allowed(account,call,command),buyerConnection:(account,id)=>buyerLinks.get(account,id),recording:(account,id)=>life.recording(account,id),phoneSubscription:(account,id)=>phoneJobs.subscription(account,id),expirePush:(account,id)=>phoneJobs.expire(account,id),emailBrand:account=>brandJobs.public(account)});
 const spikeJobs=callProtection(db,{query,run,fail,now});
 const brandJobs=branding(db,{query,run,transaction,required,fail,now},{reservedHosts:[adminHost,process.env.RINGONYX_PUBLIC_HOST,process.env.RINGONYX_APP_HOST].filter(Boolean)});
 const phoneJobs=phoneApp(db,{query,run,transaction,required,fail,now,deliveries});
@@ -465,6 +472,7 @@ const resets = recovery(db, { query, run, transaction, required, fail, now, deli
 const signup = registration(db, {query,run,transaction,required,fail,now,deliveries});
 const policies = routingPolicies(db, { query, run, required, whole, fail });
 const workbench=routingWorkbench(db,{query,run,transaction,fail,now,routes:routingPlans});
+const adJobs=adConversions(db,{query,run,fail,now});
 const riskJobs=riskProvider(db,{query,run,transaction,fail,now,deliveries,configuration:account=>deliveries.riskScreening(account)});
 const riskFeedJobs=platformRiskFeed(db,{query,run,transaction,fail,now,authorize:isAdmin});
 const screeningJobs=screening(db,{query,run,transaction,fail,required,now,provider:riskJobs,feed:riskFeedJobs});
@@ -623,6 +631,8 @@ const assets = {
   '/buyers': ['index.html', 'text/html'],
   '/payments':['index.html','text/html'],
   '/wallet-checkout.js':['wallet-checkout.js','text/javascript'],
+  '/settings/ad-conversions':['index.html','text/html'],
+  '/ad-conversions.js':['ad-conversions.js','text/javascript'],
   '/settings/telephony':['index.html','text/html'],
   '/telephony.js':['telephony.js','text/javascript'],
   '/customers/notifications':['index.html','text/html'],
@@ -1002,6 +1012,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&pathname==='/api/audit-retention'){const result=auditStore.save(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/application')return json(applicationJobs.read(user.account));
     if(req.method==='POST'&&pathname.startsWith('/api/application/')){const result=applicationJobs.write(user,pathname.slice('/api/application/'.length),await body(req,2500000));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/ad-conversions')return json(adJobs.read(user.account));
     if(req.method==='GET'&&pathname==='/api/screening')return json(screeningJobs.read(user.account));
     if(req.method==='GET'&&pathname==='/api/screening/batch'){const id=new URL(req.url,'http://localhost').searchParams.get('id');return json(screeningJobs.batch(user.account,id));}
     if(req.method==='POST'&&pathname==='/api/screening/feed-policy'){const result=riskFeedJobs.policy(user,await body(req));ops.audit(user,pathname);return json(result);}
