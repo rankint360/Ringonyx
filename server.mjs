@@ -394,28 +394,49 @@ function complete(id, data, account) {
   return {cents,...(buyerSettlement?{buyerCents:buyerSettlement.revenue}:{})};
 }
 const twilioRoutes=twilioSequential(db,{query,run,transaction,fail,now,complete,
+ menuPlan:site=>{if(process.env.RINGONYX_TWILIO_MENUS_ENABLED!=='true')return null;const saved=query('SELECT prompt FROM site_menus WHERE site=?',site.id)[0];return saved?{prompt:saved.prompt,options:query('SELECT digit,label,destination FROM site_menu_options WHERE site=? ORDER BY digit',site.id)}:null;},
  recordingNotice:site=>process.env.RINGONYX_TWILIO_RECORDING_ENABLED==='true'?query('SELECT disclosure FROM recording_settings WHERE site=? AND enabled=1',site.id)[0]?.disclosure??null:null,
  recordingAllowed:session=>process.env.RINGONYX_TWILIO_RECORDING_ENABLED==='true'&&query('SELECT disclosure FROM recording_settings WHERE site=? AND enabled=1',session.site)[0]?.disclosure===session.recording_disclosure,
  onRecording:(token,params)=>twilioMedia.receive(token,params),
  permit:(session,attempt)=>{
+  const planned=JSON.parse(session.plan)[attempt.position];if(planned?.rule&&!query("SELECT id FROM routing_rules WHERE id=? AND account=? AND revision=? AND state='active'",planned.rule,session.account,planned.revision).length)return false;
   if(query("SELECT key FROM platform_settings WHERE key='voice' AND value='paused'").length||query('SELECT site FROM number_management WHERE site=? AND quarantined=1',session.site).length||query('SELECT value FROM caller_lists WHERE account=? AND value=? AND blocked=1',session.account,session.caller).length||screeningJobs.route(session.account,session.site,session.caller)?.blocked)return false;
   const policy=policies.gate(session.account,session.site,{caller:session.caller});if(policy.closed&&policy.policy?.fallback!==attempt.destination)return false;
-  const reservation=query('SELECT * FROM target_call_evidence WHERE call=?',session.call)[0];run('DELETE FROM target_call_evidence WHERE call=?',session.call);
-  try{return !workbench.apply(session.account,[{destination:attempt.destination,attempted:false}],{caller:session.caller})[0].attempted;}finally{if(reservation)run('INSERT INTO target_call_evidence VALUES (?,?,?)',reservation.call,reservation.target,reservation.created);}
+  const reservation=query('SELECT * FROM target_call_evidence WHERE call=?',session.call)[0],group=query('SELECT * FROM group_call_evidence WHERE call=?',session.call)[0],nested=query('SELECT * FROM nested_group_reservations WHERE call=?',session.call);run('DELETE FROM target_call_evidence WHERE call=?',session.call);run('DELETE FROM group_call_evidence WHERE call=?',session.call);run('DELETE FROM nested_group_reservations WHERE call=?',session.call);
+  try{if(planned?.group){if(!query('SELECT site FROM site_target_groups WHERE site=? AND group_id=?',session.site,planned.group).length)return false;const decision=workbench.groupPreview(session.account,session.site,{caller:session.caller});if(!decision?.steps.some(step=>step.destination===attempt.destination&&!step.attempted)||decision.steps.some(step=>step.groupChecks?.some(check=>check.config.strategy==='ring-all')))return false;}return !workbench.apply(session.account,[{destination:attempt.destination,attempted:false}],{caller:session.caller})[0].attempted;}finally{if(reservation)run('INSERT INTO target_call_evidence VALUES (?,?,?)',reservation.call,reservation.target,reservation.created);if(group)run('INSERT INTO group_call_evidence VALUES (?,?,?)',group.call,group.group_id,group.created);for(const row of nested)run('INSERT INTO nested_group_reservations VALUES (?,?,?)',row.call,row.group_id,row.created);}
  },
  plan:(site,call,params)=>{
   if(process.env.RINGONYX_TWILIO_SEQUENTIAL_ENABLED!=='true'||!query('SELECT assignment FROM calls WHERE id=? AND assignment IS NOT NULL',call.id).length)return null;
-  if(query('SELECT site FROM site_flows WHERE site=? UNION SELECT site FROM site_target_groups WHERE site=? UNION SELECT site FROM site_routing_rules WHERE site=? UNION SELECT site FROM site_menus WHERE site=?',site.id,site.id,site.id,site.id).length)return [];
+  if(query('SELECT site FROM site_flows WHERE site=?',site.id).length)return [];
+  if(query('SELECT site FROM site_menus WHERE site=?',site.id).length&&(process.env.RINGONYX_TWILIO_MENUS_ENABLED!=='true'||query('SELECT site FROM site_target_groups WHERE site=? UNION SELECT site FROM site_routing_rules WHERE site=?',site.id,site.id).length))return [];
+  if(query('SELECT site FROM site_target_groups WHERE site=?',site.id).length){
+   if(process.env.RINGONYX_TWILIO_GROUPS_ENABLED!=='true')return [];
+   const decision=previewRouting(site.account,site.id,{caller:params.get('From')||''});if(!decision.group||decision.steps.some(step=>step.groupChecks?.some(check=>check.config.strategy==='ring-all')))return [];
+   const routes=decision.steps.filter(row=>!row.attempted).map(row=>({destination:row.destination,label:row.label,target:row.target,group:decision.group})).filter((row,index,all)=>all.findIndex(other=>other.destination===row.destination)===index);if(routes.length>100)return [];
+   routingPlans.snapshot(call.id,decision);return routes;
+  }
+  if(query('SELECT site FROM site_routing_rules WHERE site=?',site.id).length){
+   if(process.env.RINGONYX_TWILIO_RULES_ENABLED!=='true')return [];
+   const decision=previewRouting(site.account,site.id,{caller:params.get('From')||''});if(!decision.rule||decision.ruleConfig.strategy==='ring-all'||!query("SELECT id FROM routing_rules WHERE id=? AND account=? AND state='active'",decision.rule,site.account).length)return [];
+   let routes=decision.steps.filter(row=>!row.attempted).map(row=>({destination:row.destination,label:row.label,target:row.target,timeout:decision.ruleConfig.timeout,rule:decision.rule,revision:decision.ruleRevision}));
+   if(decision.ruleConfig.fallback.type==='phone'&&!routes.some(row=>row.target===decision.ruleConfig.fallback.target)){
+    const target=query('SELECT id,name,destination FROM reusable_targets WHERE id=? AND account=?',decision.ruleConfig.fallback.target,site.account)[0];if(target&&!routes.some(row=>row.destination===target.destination))routes.push({destination:target.destination,label:target.name,target:target.id,timeout:decision.ruleConfig.timeout,rule:decision.rule,revision:decision.ruleRevision});
+   }
+   routes=routes.filter((row,index,all)=>all.findIndex(other=>other.destination===row.destination)===index);
+   rulePlans.snapshot(call.id,decision,routes[0]?.destination||null);routingPlans.snapshot(call.id,decision);return routes;
+  }
   let decision=routingPlans.preview(site.account,site.id,[],undefined,'normal',params.get('From')||undefined);decision={...decision,...policies.apply(site.account,site.id,decision.steps,{caller:params.get('From')})};if(decision.strategy==='ring-all')return [];
   const routes=decision.steps.filter(row=>!row.attempted);if(decision.next)routes.sort((a,b)=>a.destination===decision.next.destination?-1:b.destination===decision.next.destination?1:0);return routes.map(row=>({destination:row.destination,label:row.label}));
  },
  select:(session,route)=>{
-  run('DELETE FROM target_call_evidence WHERE call=?',session.call);
+  run('DELETE FROM target_call_evidence WHERE call=?',session.call);run('DELETE FROM group_call_evidence WHERE call=?',session.call);run('DELETE FROM nested_group_reservations WHERE call=?',session.call);
+  if(route.rule&&!query("SELECT id FROM routing_rules WHERE id=? AND account=? AND revision=? AND state='active'",route.rule,session.account,route.revision).length)return null;
   if(query('SELECT id FROM sites WHERE number=?',route.destination).length||query('SELECT site FROM number_management WHERE site=? AND quarantined=1',session.site).length||query("SELECT key FROM platform_settings WHERE key='voice' AND value='paused'").length)return null;
   const risk=screeningJobs.route(session.account,session.site,session.caller);if(risk?.blocked||query('SELECT value FROM caller_lists WHERE account=? AND value=? AND blocked=1',session.account,session.caller).length)return null;
   const policy=policies.gate(session.account,session.site,{caller:session.caller});if(policy.closed&&policy.policy?.fallback!==route.destination)return null;
+  let groupDecision=null;if(route.group){if(!query('SELECT site FROM site_target_groups WHERE site=? AND group_id=?',session.site,route.group).length)return null;groupDecision=workbench.groupPreview(session.account,session.site,{caller:session.caller});if(!groupDecision?.steps.some(step=>step.destination===route.destination&&!step.attempted)||groupDecision.steps.some(step=>step.groupChecks?.some(check=>check.config.strategy==='ring-all')))return null;}
   const [step]=workbench.apply(session.account,[{...route,attempted:false}],{caller:session.caller});if(step.attempted)return null;
-  workbench.snapshot(session.account,session.call,route.destination,{steps:[step]});return {timeout:step.targetEvidence?.timeout||25,callerId:step.targetEvidence?.callerId||'tracking',pressOne:Boolean(step.targetEvidence?.pressOne)};
+  if(groupDecision)run('DELETE FROM group_call_details WHERE call=?',session.call);workbench.snapshot(session.account,session.call,route.destination,groupDecision||{steps:[step]});if(route.rule)run('UPDATE routing_rule_calls SET selected=? WHERE call=?',route.destination,session.call);return {timeout:route.timeout||step.targetEvidence?.timeout||25,callerId:step.targetEvidence?.callerId||'tracking',pressOne:Boolean(step.targetEvidence?.pressOne)};
  }});
 const handleVoice = voiceHandler({
   query, run, transaction, arrive, complete, fail, readBody,sequential:twilioRoutes,challenge:(account,site)=>spikeJobs.required(account,site),onChallenge:(account,call,result)=>{spikeJobs.record(account,call,result);if(result==='blocked')exchange.cancelDirect(account,call);ops.audit({account,email:'system:call-protection'},'caller-challenge/'+result);},
@@ -522,7 +543,7 @@ const outboundTexts=outboundMessaging(db,{query,run,transaction,fail,now,shop,de
 const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account),onInbound:id=>outboundTexts.inbound(id),onMedia:(id,account,media)=>mediaFiles.register(id,account,media)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
-  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();twilioMedia.expire();
+  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();twilioMedia.expire();twilioRoutes.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);numberFees.run(account.id);
     bidAuctions.expire(account.id);
@@ -543,7 +564,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
-      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();twilioMedia.expire();
+      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();twilioMedia.expire();twilioRoutes.expire();
       try { telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
@@ -990,6 +1011,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/native-numbers')return json({...nativeNumbers.read(user.account),billing:numberFees.read(user.account)});
     if(req.method==='POST'&&pathname==='/api/native-numbers/submit'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.submit(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/native-numbers/reconcile'){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const result=await nativeNumbers.reconcile(user,await body(req));ops.audit(user,pathname);return json(result);}
+    if(req.method==='GET'&&pathname==='/api/voice/twilio-menu')return json(twilioRoutes.menuRead(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='GET'&&pathname==='/api/voice/twilio-recordings')return json(twilioMedia.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='POST'&&pathname==='/api/voice/twilio-recording-fetch')return json(await twilioMedia.retrieve(user,await body(req)));
     if(req.method==='GET'&&pathname==='/api/voice/twilio-attempts')return json(twilioRoutes.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));

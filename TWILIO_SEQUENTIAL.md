@@ -23,3 +23,16 @@ Call details show per-attempt destination, timeout, caller ID, status, acceptanc
 ## References and development checks
 
 Primary contracts: https://www.twilio.com/docs/voice/twiml/dial , https://www.twilio.com/docs/voice/twiml/number , https://www.twilio.com/docs/voice/twiml/gather . Code is original and no provider SDK was installed. Tests use locally signed fixtures only; no real call, carrier command, configuration change or CallVane spending occurred.
+
+
+## Sequential rule, group and menu continuation
+
+The existing `RINGONYX_TWILIO_SEQUENTIAL_ENABLED=true` flag is still required. Independent flags `RINGONYX_TWILIO_RULES_ENABLED=true`, `RINGONYX_TWILIO_GROUPS_ENABLED=true` and `RINGONYX_TWILIO_MENUS_ENABLED=true` opt into their respective supported routes. All default off and none were configured during this build.
+
+Supported saved rules use their snapshotted revision, ordering/sticky selection, attempt limit and timeout. An explicit phone fallback follows the selected member attempts. Current revision/state and target constraints fence subsequent dialing/acceptance. Voicemail/message terminals are not yet rendered by this executor. Sequential groups enforce nested schedules, membership and capacity through the existing evaluator, retaining the selected hierarchy. Own reservations are excluded only while rechecking acceptance. Plans over 100 distinct group destinations fail closed. Ring-all anywhere in the chosen hierarchy remains unsupported.
+
+Simple per-number DTMF menus snapshot the prompt and up to ten choices. Signed parent-bound per-prompt nonces make responses immutable. Invalid/no-input retries are capped at three prompts, then the call ends as missed without billing. Valid choices prepend their destination to the snapshotted renter/backups; target validation and recording consent still follow. Menu/group/rule composition and full graph flows remain open. Existing call detail APIs show menu choices and target attempts.
+
+Optional final-status webhook: `/webhooks/twilio/voice/status`, exact origin/signature/account rules as other Twilio endpoints. It accepts terminal parent status and retains a two-minute grace period for final Dial evidence. Parent duration is never charged. Maintenance closes still-pending ended sessions after the grace period and other abandoned sequential sessions after six hours. Final carrier evidence received after cleanup requires review; the executor does not reopen billing automatically. Provider callback setup/live verification remain deferred.
+
+71 tests pass after this continuation, including signed local menu/rule/group/status fixtures. No live carrier request was made. Complex graphs, speech, media playback/voicemail, simultaneous ringing, buyer switching, WebRTC/SIP and advanced Telnyx execution are not established by this release.
