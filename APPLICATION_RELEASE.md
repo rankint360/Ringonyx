@@ -301,3 +301,10 @@ Added native Google Ads offline click conversions and Meta phone-call Lead uploa
 Google's exact conversion response is checked, including HTTP-200 partial failures; Meta must acknowledge one received event. Once-only workspace receipts are stored after accepted identity proof. The new `/settings/ad-conversions` page shows connection state, acknowledgements and pending/failed jobs without secrets or raw caller data. An API acknowledgement is not represented as matched attribution or bidding success. OAuth acquisition/refresh, account discovery, enhanced conversions and refund/retraction feedback remain separate work. AD_CONVERSIONS.md documents the contracts and deferred configuration.
 
 All 66 automated tests passed. Tests cover authoritative carrier identity, consent, endpoint/customer/click fencing, revenue spoof rejection, normalized hashes, event age, response partial-failure handling, duplicate delivery, workspace receipts and a locally signed real-carrier-versus-simulator queue check. Local browser inspection confirmed the conversion status page renders with no errors while unconfigured. All provider HTTP was mocked; no actual ad upload, credential/configuration change, live verification or CallVane action/spending occurred. Full application parity remains incomplete.
+
+
+## Screening owner-policy permission audit — 2026-12-15
+
+Audited the new screening controls against workspace role projection. Added explicit server-side workspace-owner guards for gateway missing-evidence policy and platform-feed participation; projected internal owner roles used by workspace admins no longer satisfy these checks. The gateway-policy form uses workspaceRole precedence so admin/finance overlays do not expose an owner form. Other permitted setup work and read access are preserved.
+
+All 66 automated tests passed. Extended signed-in role tests verify admin, manager, analyst, finance and publisher-manager accounts receive HTTP 403 for both policies while the actual owner succeeds. Gateway/feed regression tests also passed. No user roles, production settings, external requests or CallVane data/spending changed.
