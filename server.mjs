@@ -1,3 +1,4 @@
+import {aiInsights} from './ai-insights.mjs';
 import {merchantOAuth} from './merchant-oauth.mjs';
 import {adAdjustments} from './ad-adjustments.mjs';
 import {twilioLegEvents} from './twilio-leg-events.mjs';
@@ -147,7 +148,7 @@ const production = process.env.NODE_ENV === 'production';
 const access = accountAccess(db, { secure: production });
 const adminEmail = process.env.RINGONYX_ADMIN_EMAIL?.trim().toLowerCase();
 const adminHost = process.env.RINGONYX_ADMIN_HOST?.trim().toLowerCase();
-const adminPaths = new Set(['/message-uploads.js','/crm-delivery.js','/ad-conversions.js','/platform-risk.js','/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js','/wallet-card.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
+const adminPaths = new Set(['/message-uploads.js','/crm-delivery.js','/ad-conversions.js','/ai-insights.js','/platform-risk.js','/admin', '/api/admin', '/api/session', '/api/public-brand', '/api/login', '/api/logout', '/app.js', '/console.js', '/manage.js', '/tools.js', '/workbench.js', '/integration-workbench.js', '/diagnostics.js', '/call-import.js', '/flows.js', '/alerts.js', '/screening.js', '/application.js', '/reporting.js', '/reporting-model.js', '/report-charts.js', '/role-model.js', '/financial-pages.js', '/operations-pages.js', '/phone-app.js', '/branding.js', '/developers.js', '/routing-rules.js', '/billing-schedules.js', '/buyer-connections.js', '/migration.js', '/customer-notifications.js', '/telephony.js', '/wallet-checkout.js', '/native-numbers.js', '/port-workbench.js', '/plan-checkout.js','/merchant-payments.js','/wallet-card.js', '/outbound-messaging.js', '/message-media.js', '/manifest.webmanifest', '/dates.js', '/console.css',
   '/style.css', '/brand.css', '/ringonyx-mark.svg', '/brand/favicons/favicon-32.png', '/brand/favicons/favicon-180.png']);
 const isAdmin = user => Boolean(adminEmail && user?.email === adminEmail && user.role === 'owner' && !user.renter);
 db.exec(`
@@ -551,6 +552,7 @@ const migrations=migrationWorkbench(db,{query,run,transaction,fail,now,write,wor
 const auditStore=auditLog(db,{query,run,fail,now});
 const buyerLinks=buyerConnections(db,{query,run,fail,now});
 const reportPages=reportPaging(db,{query,fail,localSQL:routes.calls});
+const conversationInsights=aiInsights(db,{query,fail});
 const mediaFiles=messageMedia(db,{query,run,transaction,fail,now});
 const uploadFiles=messageUploads(db,{query,run,transaction,fail,now});
 const mediaConversions=messageTranscoding(db,{query,run,transaction,fail,now,uploads:uploadFiles});
@@ -689,6 +691,7 @@ const assets = {
   '/crm-delivery.js':['crm-delivery.js','text/javascript'],
   '/settings/ad-conversions':['index.html','text/html'],
   '/ad-conversions.js':['ad-conversions.js','text/javascript'],
+  '/ai-insights.js':['ai-insights.js','text/javascript'],
   '/settings/telephony':['index.html','text/html'],
   '/telephony.js':['telephony.js','text/javascript'],
   '/customers/notifications':['index.html','text/html'],
@@ -1085,6 +1088,8 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&pathname==='/api/application')return json(applicationJobs.read(user.account));
     if(req.method==='POST'&&pathname.startsWith('/api/application/')){const result=applicationJobs.write(user,pathname.slice('/api/application/'.length),await body(req,2500000));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/crm-delivery')return json({...crmJobs.read(user.account),hubspot:hubspotLogs.read(user.account)});
+    if(req.method==='GET'&&pathname==='/api/ai-insights')return json(conversationInsights.read(user.account,Object.fromEntries(new URL(req.url,'http://localhost').searchParams)));
+    if(req.method==='GET'&&pathname==='/api/ai-insights.csv')return streamCSV(res,conversationInsights.export(user.account,Object.fromEntries(new URL(req.url,'http://localhost').searchParams)),'ringonyx-ai-insights.csv');
     if(req.method==='GET'&&pathname==='/api/ad-conversions')return json({...adJobs.read(user.account),adjustments:adChanges.read(user.account),canAdjust:permissions.role(user)==='owner'});
     if(req.method==='POST'&&['/api/ad-conversions/adjust','/api/ad-conversions/cancel'].includes(pathname)){if(permissions.role(user)!=='owner')fail('Workspace owner access required.',403);const data=await body(req),result=pathname.endsWith('/adjust')?adChanges.queue(user,data):adChanges.cancel(user,data);ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/screening')return json(screeningJobs.read(user.account));
