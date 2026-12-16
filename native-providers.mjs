@@ -11,7 +11,7 @@ export async function readProviderJSON(response) {
   try {return JSON.parse(Buffer.concat(chunks).toString('utf8'));}
   catch {throw Error('Provider returned invalid JSON.');}
 }
-export const nativeProviders = ['email','slack','carrier','caller-lookup','hubspot','lead-delivery','ai','transcription','bidding','pixels','push'];
+export const nativeProviders = ['email','slack','carrier','caller-lookup','hubspot','lead-delivery','ai','transcription','bidding','pixels','push','screening'];
 export function nativeRequest(provider, endpoint, credentials, payload, context={}) {
   const need = name => {
     if (typeof credentials[name] !== 'string' || !credentials[name]) throw Error('Missing native credential field '+name+'.');
@@ -28,6 +28,10 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
     const url=new URL(payload.url);
     if(url.protocol!=='https:'||url.username||url.password||url.hash||url.port)throw Error('Invalid pixel destination.');
     return {url:url.href,method:payload.method,headers:payload.method==='POST'?{'Content-Type':'application/json'}:{},body:payload.method==='POST'?payload.body:undefined,response:'empty'};
+  }
+  if(provider==='screening'){
+    const url=new URL(endpoint);if(credentials.service!=='risk-json-v1'||url.protocol!=='https:'||url.username||url.password||url.search||url.hash||payload.type!=='risk.check'||typeof payload.id!=='string'||!/^\+1[2-9]\d{2}[2-9]\d{6}$/.test(payload.phone||'')||!context.screeningAllowed?.(payload.id))throw Error('Invalid, paused or closed screening request.');
+    return {url:url.href,...json({reference:payload.id,phone:payload.phone}),headers:{'Content-Type':'application/json',Authorization:'Bearer '+need('apiKey')},response:'json',result:'risk-check'};
   }
   if (provider==='carrier' && credentials.service==='telnyx') {
     at('https://api.telnyx.com');
@@ -175,6 +179,7 @@ export function nativeRequest(provider, endpoint, credentials, payload, context=
 }
 
 export function nativeResult(request, body, payload, credentials) {
+  if(request.result==='risk-check')return {type:'screening',request:payload.id,result:body};
   if(request.result==='telnyx-sms')return {type:'sms',request:payload.id,message:body.data};
   if (request.result==='telnyx-inventory') {
     if (!Array.isArray(body.data) || body.data.length>100) throw Error('Invalid Telnyx inventory response.');

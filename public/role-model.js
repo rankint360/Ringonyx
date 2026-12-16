@@ -12,6 +12,7 @@ export function capability(path,detail={}){
  if(path==='messaging/media-retention')return 'settings';
  if(path.startsWith('messaging/'))return 'calls';
  if(path==='voice/telnyx-hangup')return 'calls';
+ if(path==='screening/provider-policy')return 'settings';
  if(path==='screening/retention')return 'settings';
  if(path==='voice/telnyx-bind'||path==='voice/telnyx-reconcile'||path.startsWith('migration/')||path==='audit-retention'||path==='buyer-connections'||path==='call-protection'||path==='operations/brand'||path==='management/business'||path.startsWith('workspace-tools/delivery/')||path.startsWith('tracking-pixels')||path.startsWith('branding/'))return 'settings';
  if(path==='customer-notifications'||path==='customer-notifications/run'||path==='customer-schedules'||path==='customer-schedules/run')return 'finance';

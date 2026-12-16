@@ -1,3 +1,4 @@
+import {riskProvider} from './risk-provider.mjs';
 import {releaseBatches} from './release-batches.mjs';
 import {walletAutocharge} from './wallet-autocharge.mjs';
 import {merchantPayments} from './merchant-payments.mjs';
@@ -335,7 +336,7 @@ function previewRouting(account,site,data){
 }
 function arrive(site, source, live = false, context = {}) {
   const account=site.account||query('SELECT account FROM sites WHERE id=?',site.id)[0].account,caller=typeof context.caller==='string'&&/^\+[1-9]\d{7,14}$/.test(context.caller)?context.caller:'';
-  const listed=caller&&query('SELECT value FROM caller_lists WHERE account=? AND value=? AND blocked=1',account,caller).length,risk=caller?screeningJobs.route(account,site.id,caller):null;
+  const listed=caller&&query('SELECT value FROM caller_lists WHERE account=? AND value=? AND blocked=1',account,caller).length,risk=screeningJobs.route(account,site.id,caller);
   if(listed||risk?.blocked){const id=randomUUID();run('INSERT INTO calls VALUES (?,?,NULL,?,?,NULL,?)',id,site.id,source,now(),'blocked');run('INSERT INTO call_context VALUES (?,?,?)',id,caller,'');routingPlans.snapshot(id,{steps:[],next:null,menuStatus:listed?'blocked-caller':'blocked-screening'});applicationJobs.snapshot(id,account,context);pixels.emit(account,id,'incoming');return {id,destination:null};}
   if (query('SELECT site FROM number_management WHERE site=? AND quarantined=1',site.id).length) {
     const id=randomUUID();
@@ -425,11 +426,12 @@ const permissions=workspaceRoles(db,{query,run,fail});
 const manager = management(db, { query, run, transaction, required, fail, now });
 const shop = commerce(db, { query, run, transaction, required, whole, fail, now });
 const deliveries = delivery(db, { query, run, transaction, required, fail, now },{onResult(result,account) {
+  if(result.type==='screening')return riskJobs.accept(account,result.request,result.result);
   if(result.type==='sms')return outboundTexts.accept(account,result.request,result.message);
   const table=result.type==='carrier'?'carrier_requests':result.type==='bid'?'auctions':'intelligence_requests';
   if (!query('SELECT id FROM '+table+' WHERE id=? AND account=?',result.request,account).length) fail('Unknown provider request.',404);
   return result.type==='carrier'?numbers.event(result):result.type==='bid'?bidAuctions.event(result):intelligenceJobs.event(result);
-},outboundMessageAllowed:(account,id)=>outboundTexts.allowed(account,id),beforeOutboundDispatch:(account,id)=>outboundTexts.beforeDispatch(account,id),outboundFailure:(account,id,status)=>outboundTexts.failure(account,id,status),carrierCommandAllowed:(account,call,command)=>telnyxCalls.allowed(account,call,command),buyerConnection:(account,id)=>buyerLinks.get(account,id),recording:(account,id)=>life.recording(account,id),phoneSubscription:(account,id)=>phoneJobs.subscription(account,id),expirePush:(account,id)=>phoneJobs.expire(account,id),emailBrand:account=>brandJobs.public(account)});
+},screeningAllowed:(account,id)=>riskJobs.allowed(account,id),outboundMessageAllowed:(account,id)=>outboundTexts.allowed(account,id),beforeOutboundDispatch:(account,id)=>outboundTexts.beforeDispatch(account,id),outboundFailure:(account,id,status)=>outboundTexts.failure(account,id,status),carrierCommandAllowed:(account,call,command)=>telnyxCalls.allowed(account,call,command),buyerConnection:(account,id)=>buyerLinks.get(account,id),recording:(account,id)=>life.recording(account,id),phoneSubscription:(account,id)=>phoneJobs.subscription(account,id),expirePush:(account,id)=>phoneJobs.expire(account,id),emailBrand:account=>brandJobs.public(account)});
 const spikeJobs=callProtection(db,{query,run,fail,now});
 const brandJobs=branding(db,{query,run,transaction,required,fail,now},{reservedHosts:[adminHost,process.env.RINGONYX_PUBLIC_HOST,process.env.RINGONYX_APP_HOST].filter(Boolean)});
 const phoneJobs=phoneApp(db,{query,run,transaction,required,fail,now,deliveries});
@@ -440,7 +442,8 @@ const resets = recovery(db, { query, run, transaction, required, fail, now, deli
 const signup = registration(db, {query,run,transaction,required,fail,now,deliveries});
 const policies = routingPolicies(db, { query, run, required, whole, fail });
 const workbench=routingWorkbench(db,{query,run,transaction,fail,now,routes:routingPlans});
-const screeningJobs=screening(db,{query,run,transaction,fail,required,now});
+const riskJobs=riskProvider(db,{query,run,transaction,fail,now,deliveries,configuration:account=>deliveries.riskScreening(account)});
+const screeningJobs=screening(db,{query,run,transaction,fail,required,now,provider:riskJobs});
 const rulePlans=routingRules(db,{query,run,transaction,fail,now,workbench});
 const flowPlans=flows(db,{query,run,transaction,fail,required,now,workbench});
 const life = lifecycle(db, { query, run, transaction, required, whole, fail, now, invoices, exchange, deliveries,scheduled:(account,kind,party)=>scheduleJobs.enabled(account,kind,party) });
@@ -474,7 +477,7 @@ const outboundTexts=outboundMessaging(db,{query,run,transaction,fail,now,shop,de
 const telnyxMessages=telnyxMessaging(db,{query,run,transaction,fail,now,configuration:account=>deliveries.telnyxInbound(account),onInbound:id=>outboundTexts.inbound(id),onMedia:(id,account,media)=>mediaFiles.register(id,account,media)});
 const scheduleJobs=customerSchedules(db,{query,run,transaction,fail,now,invoices,exchange,finance:financeJobs});
 if (process.argv[2] === '--maintenance') {
-  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();outboundTexts.expire();mediaFiles.expire();
+  telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule();historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();
   for (const account of query('SELECT id FROM accounts')) {
     shop.renew(account.id);numberFees.run(account.id);
     bidAuctions.expire(account.id);
@@ -495,7 +498,7 @@ if (['--worker','--delivery-worker'].includes(process.argv[2])) {
     const accounts=deliveryOnly ? [] : query('SELECT id FROM accounts');
     for (const account of accounts) bidAuctions.expire(account.id);
     if (Date.now()-lastMaintenance>=60000) {
-      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();outboundTexts.expire();mediaFiles.expire();
+      historyImports.expire();auditStore.expire();migrations.expire();access.expire();stripeMoney.expire();planPayments.expire();merchantMoney.expire();screeningJobs.expire();riskJobs.expire();outboundTexts.expire();mediaFiles.expire();
       try { telnyxCalls.settle();alertJobs.schedule();customerAlerts.schedule(); } catch(error) {console.error('Email scheduling failed:',error.message);}
       for (const account of accounts) {
         try {
@@ -973,6 +976,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&pathname.startsWith('/api/application/')){const result=applicationJobs.write(user,pathname.slice('/api/application/'.length),await body(req,2500000));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/screening')return json(screeningJobs.read(user.account));
     if(req.method==='GET'&&pathname==='/api/screening/batch'){const id=new URL(req.url,'http://localhost').searchParams.get('id');return json(screeningJobs.batch(user.account,id));}
+    if(req.method==='POST'&&['/api/screening/provider-queue','/api/screening/provider-policy','/api/screening/provider-reconcile'].includes(pathname)){const input=await body(req,100000),result=pathname.endsWith('provider-queue')?riskJobs.queue(user,input,screeningJobs.read(user.account).settings.cache_days):pathname.endsWith('provider-policy')?riskJobs.enforcement(user,input):await riskJobs.reconcile(user,input);ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname.startsWith('/api/screening/')){const result=screeningJobs.write(user,pathname.slice('/api/screening/'.length),await body(req,6000000));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/flows')return json(flowPlans.read(user.account));
     if(req.method==='GET'&&pathname==='/api/flows/detail'){
