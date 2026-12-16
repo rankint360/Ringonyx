@@ -17,3 +17,7 @@ File evidence, specialized card-network evidence, bank-loss invoice decisions, a
 ## Private file-evidence continuation
 
 PDF/JPEG/PNG evidence files up to 3 MB can now be prepared from the private upload library, explicitly uploaded to Stripe, and verified by canonical metadata plus a private downloaded-byte hash. Nine file fields can reference owned verified receipts. Revoked/expired receipts cannot be dispatched. See MERCHANT_EVIDENCE_FILES.md; earlier file-evidence limitations above are superseded by this continuation. Specialized evidence programs remain open.
+
+## Loss-acceptance continuation
+
+Owner-only dispute-close-prepare/dispute-close-dispatch/dispute-close-reconcile/dispute-close-cancel operations now support canonically linked needs_response disputes. Both preparation and dispatch require the exact ACCEPT LOSS acknowledgement, authority and a retained source snapshot. Closing and pending evidence operations mutually exclude one another. One POST is claimed; uncertain outcomes are recovered only by canonical reads and are never automatically reposted. Confirmed lost status does not establish who caused the outcome. Invoice/payment accounting is unchanged. Earlier acceptance/closing limitations are superseded for this supported state only. Provider contract: https://docs.stripe.com/api/disputes/close .
