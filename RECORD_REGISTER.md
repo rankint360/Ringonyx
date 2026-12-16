@@ -309,3 +309,8 @@ Added HTTP and loopback stdio `create_site` and `replace_site_routes` tools for 
 GET `/mcp` now supports stateless SSE heartbeat comments with origin/version/authentication checks, two streams per key, a global 100-stream cap, backpressure bounds and one-hour expiry. Revoked/suspended keys close on the next 15-second heartbeat check. No subscription, replay/event IDs or server notifications are advertised; Last-Event-ID requests are rejected. Existing 2025 protocol revisions remain the only supported versions. Developer UI documentation is updated.
 
 All 59 automated tests passed. Extended developer coverage checks write scope isolation, strict inputs, replay/conflict behavior, quarantine, foreign-site denial, cross-transport REST replay and SSE limits. Configuration/live provider verification remain deferred. No CallVane changes or spending occurred. Other application gaps remain in this register; this release does not establish full parity.
+
+
+## Private MMS attachment previews — 2026-12-15
+
+Added explicit previews for privately stored PNG/JPEG/GIF/WebP, MP3/WAV and MP4 attachments. The existing workspace-authenticated file API supplies bytes; the preview creates a local object URL and never loads the carrier source URL. Audio/video controls do not autoplay. PDFs remain download-only. Modal close, pagehide, rerender, failed decoding and overlapping preview requests release resources and prevent stale dialogs. Existing download/retention controls are preserved. Syntax checks and the private-media isolation/retention test passed. No remote media retrieval, live verification, configuration changes or CallVane spending occurred. Outbound MMS remains open.
