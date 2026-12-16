@@ -1,3 +1,4 @@
+import {twilioBasicProgress} from './twilio-basic-progress.mjs';
 import {ruleAuctions} from './rule-auctions.mjs';
 import {carrierPrompts} from './carrier-prompts.mjs';
 import {flowExperiments} from './flow-experiments.mjs';
@@ -409,7 +410,7 @@ function complete(id, data, account) {
   queueEvent(account,{id:'call-completed:'+id,type:'call.completed',call:{id,outcome:data.outcome,duration,cents,buyerCents:buyerSettlement?.revenue||0,revenueCents:cents+(buyerSettlement?.revenue||0),source:call.source}});
   return {cents,...(buyerSettlement?{buyerCents:buyerSettlement.revenue}:{})};
 }
-const twilioRoutes=twilioSequential(db,{query,run,transaction,fail,now,complete,
+const twilioRoutes=twilioSequential(db,{query,run,transaction,fail,now,complete,childConflict:child=>basicProgress.ownsChild(child),
  menuPlan:site=>{if(process.env.RINGONYX_TWILIO_MENUS_ENABLED!=='true')return null;const saved=query('SELECT prompt FROM site_menus WHERE site=?',site.id)[0];return saved?{prompt:saved.prompt,audio:query('SELECT audio FROM site_menu_audio WHERE site=?',site.id)[0]?.audio||'',options:query('SELECT digit,label,destination FROM site_menu_options WHERE site=? ORDER BY digit',site.id)}:null;},
  menuAudio:(session,audio)=>promptLinks.mint(session,audio),
  recordingNotice:site=>process.env.RINGONYX_TWILIO_RECORDING_ENABLED==='true'?query('SELECT disclosure FROM recording_settings WHERE site=? AND enabled=1',site.id)[0]?.disclosure??null:null,
@@ -456,9 +457,10 @@ const twilioRoutes=twilioSequential(db,{query,run,transaction,fail,now,complete,
   const [step]=workbench.apply(session.account,[{...route,attempted:false}],{caller:session.caller});if(step.attempted)return null;
   if(groupDecision)run('DELETE FROM group_call_details WHERE call=?',session.call);workbench.snapshot(session.account,session.call,route.destination,groupDecision||{steps:[step]});if(route.rule)run('UPDATE routing_rule_calls SET selected=? WHERE call=?',route.destination,session.call);return {timeout:route.timeout||step.targetEvidence?.timeout||25,callerId:step.targetEvidence?.callerId||'tracking',pressOne:Boolean(step.targetEvidence?.pressOne)};
  }});
-const legEvents=twilioLegEvents(db,{query,run,transaction,fail,now});
+const basicProgress=twilioBasicProgress(db,{query,run,transaction,fail,now,enabled:()=>process.env.RINGONYX_TWILIO_BASIC_PROGRESS_ENABLED==='true'});
+const legEvents=twilioLegEvents(db,{query,run,transaction,fail,now,childConflict:child=>basicProgress.ownsChild(child)});
 const handleVoice = voiceHandler({
-  query, run, transaction, arrive, complete, fail, readBody,sequential:twilioRoutes,challenge:(account,site)=>spikeJobs.required(account,site),onChallenge:(account,call,result)=>{spikeJobs.record(account,call,result);if(result==='blocked')exchange.cancelDirect(account,call);ops.audit({account,email:'system:call-protection'},'caller-challenge/'+result);},
+  query, run, transaction, arrive, complete, fail, readBody,sequential:twilioRoutes,basicProgress,challenge:(account,site)=>spikeJobs.required(account,site),onChallenge:(account,call,result)=>{spikeJobs.record(account,call,result);if(result==='blocked')exchange.cancelDirect(account,call);ops.audit({account,email:'system:call-protection'},'caller-challenge/'+result);},
   config: { token: process.env.TWILIO_AUTH_TOKEN, sid: process.env.TWILIO_ACCOUNT_SID, base: process.env.RINGONYX_VOICE_ORIGIN }
 });
 const invoices = billing({ query, run, transaction, id: randomUUID, now, fail });
@@ -1063,7 +1065,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&pathname==='/api/recording-imports/cancel'){const result=importedAudio.cancel(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='POST'&&pathname==='/api/recording-imports/retry'){const result=importedAudio.retry(user,await body(req));ops.audit(user,pathname);return json(result);}
     if(req.method==='GET'&&pathname==='/api/voice/telnyx-timings')return json(telnyxTimings.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
-    if(req.method==='GET'&&pathname==='/api/voice/twilio-timings')return json(legEvents.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
+    if(req.method==='GET'&&pathname==='/api/voice/twilio-timings')return json([...legEvents.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')),...basicProgress.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call'))]);
     if(req.method==='GET'&&pathname==='/api/voice/twilio-menu')return json(twilioRoutes.menuRead(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='GET'&&pathname==='/api/voice/twilio-recordings')return json(twilioMedia.read(user.account,new URL(req.url,'http://localhost').searchParams.get('call')));
     if(req.method==='POST'&&pathname==='/api/voice/twilio-recording-fetch')return json(await twilioMedia.retrieve(user,await body(req)));
@@ -1151,7 +1153,7 @@ const server = createServer(async (req, res) => {
       ops.audit(user,pathname);return json(result);
     }
     if(req.method==='GET'&&pathname==='/api/diagnostics'){
-      return json({telnyxAttempts:new URL(req.url,'http://localhost').searchParams.get('carrier')==='true'?telnyxTimings.report(user.account):[],nativeAttempts:new URL(req.url,'http://localhost').searchParams.get('carrier')==='true'?legEvents.report(user.account):[],targets:workbench.status(user.account),
+      return json({telnyxAttempts:new URL(req.url,'http://localhost').searchParams.get('carrier')==='true'?telnyxTimings.report(user.account):[],nativeAttempts:new URL(req.url,'http://localhost').searchParams.get('carrier')==='true'?[...legEvents.report(user.account),...basicProgress.report(user.account)].sort((a,b)=>b.call_created.localeCompare(a.call_created)).slice(0,5000):[],targets:workbench.status(user.account),
         pools:query(`SELECT s.id,s.name,COUNT(p.number) AS numbers,COUNT(l.number) AS leased FROM sites s LEFT JOIN tracking_pool p ON p.site=s.id LEFT JOIN number_leases l ON l.number=p.number AND l.expires>? WHERE s.account=? GROUP BY s.id`,Date.now(),user.account),
         poolEvents:query(`SELECT e.site,e.outcome,e.day,e.count FROM tracking_pool_daily e JOIN sites s ON s.id=e.site WHERE s.account=? ORDER BY e.day DESC LIMIT 2000`,user.account),
         intelligence:intelligenceJobs.read(user.account),
