@@ -1,6 +1,6 @@
 import {randomUUID,createHash} from 'node:crypto';
 
-export function twilioBasicProgress(db,{query,run,transaction,fail,now,enabled=()=>false}) {
+export function twilioBasicProgress(db,{query,run,transaction,fail,now,enabled=()=>false,childConflict=()=>false}) {
  db.exec(`CREATE TABLE IF NOT EXISTS twilio_basic_dials(token TEXT PRIMARY KEY,parent TEXT UNIQUE NOT NULL,call TEXT UNIQUE NOT NULL REFERENCES calls(id),account TEXT NOT NULL REFERENCES accounts(id),destination TEXT NOT NULL,child TEXT UNIQUE,created TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS twilio_basic_events(token TEXT NOT NULL REFERENCES twilio_basic_dials(token),sequence INTEGER NOT NULL,status TEXT NOT NULL,occurred TEXT NOT NULL,duration INTEGER,fingerprint TEXT NOT NULL,received TEXT NOT NULL,PRIMARY KEY(token,sequence));`);
  function rows(account,call=null) {
@@ -29,7 +29,7 @@ export function twilioBasicProgress(db,{query,run,transaction,fail,now,enabled=(
    if(duration!==null&&(!/^\d{1,5}$/.test(duration)||Number(duration)>86400))fail('Invalid basic carrier progress duration.');
    const fingerprint=createHash('sha256').update(JSON.stringify([token,Number(sequence),child,parent,status,occurred,duration])).digest('hex');
    return transaction(()=>{
-    if(dial.child&&dial.child!==child||query('SELECT token FROM twilio_basic_dials WHERE token<>? AND child=?',token,child).length||query('SELECT token FROM twilio_route_attempts WHERE child=? OR accept_child=? OR observed_child=?',child,child,child).length)fail('Basic carrier progress child identity conflict.',409);
+    if(childConflict(child)||dial.child&&dial.child!==child||query('SELECT token FROM twilio_basic_dials WHERE token<>? AND child=?',token,child).length||query('SELECT token FROM twilio_route_attempts WHERE child=? OR accept_child=? OR observed_child=?',child,child,child).length)fail('Basic carrier progress child identity conflict.',409);
     const prior=query('SELECT fingerprint FROM twilio_basic_events WHERE token=? AND sequence=?',token,Number(sequence))[0];if(prior){if(prior.fingerprint!==fingerprint)fail('Basic carrier progress replay conflict.',409);return {duplicate:true};}
     run('UPDATE twilio_basic_dials SET child=? WHERE token=?',child,token);run('INSERT INTO twilio_basic_events VALUES (?,?,?,?,?,?,?)',token,Number(sequence),status,occurred,duration===null?null:Number(duration),fingerprint,now());return {received:true};
    });

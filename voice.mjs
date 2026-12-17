@@ -32,7 +32,7 @@ export function enableNumber(db, site, source) {
     .run(site, source.trim());
 }
 
-export function voiceHandler({ query, run, transaction, arrive, complete, fail, readBody, config,challenge=()=>false,onChallenge=()=>{},sequential,basicProgress }) {
+export function voiceHandler({ query, run, transaction, arrive, complete, fail, readBody, config,challenge=()=>false,onChallenge=()=>{},sequential,basicProgress,simultaneous }) {
   const { token, sid, base } = config;
   if ([token, sid, base].some(Boolean)) {
     if (!token || !/^AC[0-9a-f]{32}$/i.test(sid || '') || !base) throw Error('Configure all three Twilio voice settings.');
@@ -65,12 +65,14 @@ export function voiceHandler({ query, run, transaction, arrive, complete, fail, 
     return params;
   }
   return async function handle(req, res, pathname) {
-    const attempt=/^\/webhooks\/twilio\/voice\/(attempt|screen|accept|record-consent|recording|menu|leg-status|basic-leg-status)\/([a-f0-9-]{36})$/.exec(pathname);
+    const attempt=/^\/webhooks\/twilio\/voice\/(attempt|screen|accept|record-consent|recording|menu|leg-status|basic-leg-status|sim-screen|sim-finish)\/([a-f0-9-]{36})$/.exec(pathname);
     if (pathname !== inboundPath && pathname !== completionPath && pathname!==challengePath&&pathname!=='/webhooks/twilio/voice/status'&&!attempt) return false;
     if (req.method !== 'POST') fail('Method not allowed.', 405);
     const params = await signedForm(req, pathname);
     const providerId = params.get('CallSid');
     const reply = transaction(() => {
+      if(pathname==='/webhooks/twilio/voice/status'&&simultaneous?.has(providerId))return simultaneous.status(params);
+      if(attempt?.[1]==='sim-screen')return simultaneous.screen(attempt[2],params);if(attempt?.[1]==='sim-finish')return simultaneous.finish(attempt[2],params);
       if(pathname==='/webhooks/twilio/voice/status'){if(!sequential)fail('Carrier executor unavailable.',503);return sequential.status(params);}
       if(attempt?.[1]==='basic-leg-status'){if(!basicProgress)fail('Basic carrier progress unavailable.',503);basicProgress.receive(attempt[2],params);return response('');}
       if(attempt){if(!sequential)fail('Carrier route executor is unavailable.',503);return attempt[1]==='leg-status'?sequential.legStatus(attempt[2],params):attempt[1]==='menu'?sequential.menu(attempt[2],params):attempt[1]==='attempt'?sequential.finish(attempt[2],params):attempt[1]==='record-consent'?sequential.consent(attempt[2],params):attempt[1]==='recording'?sequential.recording(attempt[2],params):sequential.screen(attempt[2],params,attempt[1]==='accept');}
@@ -78,7 +80,7 @@ export function voiceHandler({ query, run, transaction, arrive, complete, fail, 
         LEFT JOIN calls c ON c.id=cc.call LEFT JOIN sites s ON s.id=c.site WHERE cc.sid=?`, providerId);
       if(pathname===challengePath){const pending=query('SELECT * FROM voice_challenges WHERE sid=?',providerId)[0];if(!known?.call||!pending)fail('Unknown caller challenge.',404);if(pending.reply)return pending.reply;const passed=params.get('Digits')==='1',reply=passed?pending.dial_reply:hangup;onChallenge(known.account,known.call,passed?'passed':'blocked');run('UPDATE voice_challenges SET result=?,reply=? WHERE sid=?',passed?'passed':'blocked',reply,providerId);return reply;}
       if (pathname === completionPath) {
-        if(sequential?.has(providerId))fail('Use the signed per-attempt callback for this route.',409);
+        if(simultaneous?.has(providerId)||sequential?.has(providerId))fail('Use the signed per-attempt callback for this route.',409);
         if (!known?.call || !known.destination) fail('Unknown dial attempt.', 404);
         const state = params.get('DialCallStatus');
         if (!['completed', 'busy', 'no-answer', 'failed', 'canceled'].includes(state)) fail('Unexpected dial status.', 400);
@@ -93,7 +95,8 @@ export function voiceHandler({ query, run, transaction, arrive, complete, fail, 
       const [site] = query(`SELECT s.id, s.account, v.source FROM sites s JOIN voice_numbers v ON v.site=s.id WHERE s.number=?`, to);
       if (!site) return hangup;
       const call = arrive(site, site.source, true, {caller:params.get('From')});
-      const sequentialAnswer=call.destination?sequential?.start(providerId,site,call,params,base):null;
+      const ringAllAnswer=call.destination?simultaneous?.start(providerId,site,call,params,base):null;
+      const sequentialAnswer=ringAllAnswer??(call.destination?sequential?.start(providerId,site,call,params,base):null);
       const basicToken=call.destination&&!sequentialAnswer?basicProgress?.start(providerId,site,call):null;
       const progress=basicToken?' statusCallback="'+xml(base+'/webhooks/twilio/voice/basic-leg-status/'+basicToken)+'" statusCallbackMethod="POST" statusCallbackEvent="initiated ringing answered completed"':'';
       const dialAnswer = sequentialAnswer??(call.destination

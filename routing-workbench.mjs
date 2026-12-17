@@ -15,6 +15,7 @@ export function routingWorkbench(db,{query,run,transaction,fail,now,routes}) {
     CREATE TABLE IF NOT EXISTS group_call_details (call TEXT PRIMARY KEY REFERENCES calls(id),config TEXT NOT NULL,decision TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS target_call_evidence (call TEXT PRIMARY KEY REFERENCES calls(id),target TEXT NOT NULL REFERENCES reusable_targets(id),created TEXT NOT NULL);
   `);
+  db.exec('CREATE TABLE IF NOT EXISTS simultaneous_target_reservations(call TEXT NOT NULL REFERENCES calls(id),target TEXT NOT NULL REFERENCES reusable_targets(id),created TEXT NOT NULL,PRIMARY KEY(call,target));');
   const text=(value,label,max=200)=>{
     if(typeof value!=='string'||!value.trim()||value.length>max)fail('Enter '+label+'.');
     return value.trim();
@@ -109,7 +110,7 @@ export function routingWorkbench(db,{query,run,transaction,fail,now,routes}) {
       if(rule.operator.startsWith('not-'))match=!match;
       if(!match)reasons.push('Tag rule failed: '+rule.field+' '+rule.operator);
     }
-    const evidence=kind==='group'?'(SELECT call,group_id,created FROM group_call_evidence UNION SELECT call,group_id,created FROM nested_group_reservations)':'target_call_evidence',column=kind==='group'?'group_id':'target';
+    const evidence=kind==='group'?'(SELECT call,group_id,created FROM group_call_evidence UNION SELECT call,group_id,created FROM nested_group_reservations)':`(SELECT call,target,created FROM target_call_evidence UNION SELECT r.call,r.target,r.created FROM simultaneous_target_reservations r JOIN calls c ON c.id=r.call WHERE c.outcome='pending')`,column=kind==='group'?'group_id':'target';
     const calls=query(`SELECT e.created,c.outcome,COALESCE(ch.cents,0)+(SELECT COALESCE(SUM(n.revenue),0) FROM local_network_calls l JOIN network_calls n ON n.id=l.network_call WHERE l.call=c.id) AS cents FROM ${evidence} e JOIN calls c ON c.id=e.call LEFT JOIN charges ch ON ch.call=c.id WHERE e.${column}=?`,target.id);
     const counts={hour:0,day:0,week:0,month:0,total:0,concurrency:0};
     for(const call of calls){
