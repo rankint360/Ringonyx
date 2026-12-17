@@ -21,3 +21,7 @@ Current flow binding/revision, rule state/revision and group structure changes f
 ## Local coverage
 
 Signed local HTTP fixtures cover native simultaneous request construction, winner/loser races, scoped cleanup after settlement, immutable identities, buyer backup settlement, flow-to-group dispatch, ancestor capacity, changed flow/group fences, unsupported external-step rejection, expiry and contradictory bridge proof. No CallVane records, source settings, production credentials or real carrier endpoints were changed or used.
+
+## Interactive/mixed/cross-buyer continuation
+
+Twilio interactive/media flow execution and barrier-based mixed group batches now have application code, while Telnyx sequential routes support explicitly reviewed pre-bridge cross-buyer reassignment. Earlier exclusions are superseded only for those subsets. See INTERACTIVE_FLOWS.md and CROSS_BUYER_ROUTING.md. Telnyx graph/batch execution, external-action nodes and simultaneous cross-buyer financial assignment remain open.

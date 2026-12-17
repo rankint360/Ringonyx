@@ -1,0 +1,17 @@
+# Interactive and media flows with mixed routing batches
+
+RINGONYX_TWILIO_FLOWS_ENABLED defaults off. The new executor supports Twilio renter-assigned numbers with an attached versioned flow. Simultaneously attached legacy menus/groups/rules and recording-enabled site routes are excluded. Existing production configuration was not changed.
+
+The interpreter retains the original graph, flow revision, source/caller context and renter billing assignment. It supports Say/private Play, DTMF menu selection, keyed DTMF or speech questions, answer/source/area-code branches, list comparisons, deterministic splits, target/group dialing, explicit-consent voicemail and hangup. Unsupported external webhook/profile nodes and branch context terminate without performing an external action. It is not a Telnyx graph executor, an external-action executor or full multi-carrier parity.
+
+Each interactive prompt uses a new parent-bound signed callback and immutable reply fingerprint. Changed answer replays reject. Answers are bounded to 1,000 characters, graphs to 100 entered nodes and group hierarchies to eight levels/100 distinct destinations. Speech input is carrier-provided; it is not inferred from transcripts. Revision/binding changes, paused/quarantined numbers, caller blocks and screening fence subsequent interactions. The existing robocall challenge still precedes dialogue when required.
+
+Owned MP3/WAV prompt links bind the original bytes, origin host, active call and ten-minute expiry. GET and HEAD are supported; archived/changed files, ended calls and wrong hosts fail closed. These are narrow temporary bearer URLs, not a public audio library. Caller answers are available only in signed-in scoped call details.
+
+Mixed groups compile into ordered batches. Ring-all groups combine child batches into barrier waves; an ordered child waits for the preceding wave to finish before its next destination. This does not claim independently advancing concurrent pipelines. A batch supports at most ten simultaneous destinations and uses its shortest target timeout. Registered targets and shared group ancestors reserve capacity atomically. Screening rechecks eligibility excluding only that call's reservations and binds child identity. Only a screened winner plus final DialBridged evidence can qualify talk duration; parent duration and prompt/voicemail time never do. Exact retries replay the original completion; legacy completion cannot bypass this executor.
+
+Voicemail starts only after a separate press-one recording acknowledgement. Record is limited to 120 seconds. Signed final RecordingSid/URL/status/duration evidence is retained separately from the zero-charge call outcome. Staff explicitly retrieve canonical MP3 audio using the configured original carrier account, public-IP-pinned HTTPS, no redirects, a 10 MB bound and workspace storage limits. Retention uses the original call date. Deleted recordings cannot silently return. Downloads remain disabled without existing delivery/recording-host configuration. Call details provide private playback through the ordinary authenticated recording endpoint.
+
+Parent ending leaves a two-minute final-dial grace; abandoned sessions close with zero duration. Source revisions, steps, answers, group decisions and recording notices remain inspectable. Configuration, actual speech/codec behavior, browser acceptance and live tests remain deferred.
+
+Contracts: https://www.twilio.com/docs/voice/twiml/gather and https://www.twilio.com/docs/voice/twiml/record .

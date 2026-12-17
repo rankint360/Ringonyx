@@ -29,3 +29,7 @@ Contracts: https://developers.telnyx.com/api-reference/call-commands/transfer-ca
 ## Later Telnyx parallel/composition continuation
 
 Telnyx simultaneous linked Dial execution and supported buyer/group/routing-only flow composition now have application code. The earlier exclusions above describe the original checkpoint and are superseded only for the supported subsets in TELNYX_PARALLEL.md and CARRIER_COMPOSITION.md. Full interactive/media flows, mixed nested batches and cross-buyer financial reassignment remain open.
+
+## Interactive/mixed/cross-buyer continuation
+
+Twilio interactive/media flow execution and barrier-based mixed group batches now have application code, while Telnyx sequential routes support explicitly reviewed pre-bridge cross-buyer reassignment. Earlier exclusions are superseded only for those subsets. See INTERACTIVE_FLOWS.md and CROSS_BUYER_ROUTING.md. Telnyx graph/batch execution, external-action nodes and simultaneous cross-buyer financial assignment remain open.
