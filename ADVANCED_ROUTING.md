@@ -25,3 +25,7 @@ Call detail shows the ring-group timeout and destination screening state. The sc
 Signed local HTTP tests exercise fallback advance/replay, submitted-command checks, wrong nonce/stale bridges, exhaustion, original-contract settlement, simultaneous TwiML, own-capacity exclusion, child conflicts, legacy bypass rejection and exactly-once charges. Configuration and live carrier verification stay deferred. Full advanced routing parity is not claimed.
 
 Contracts: https://developers.telnyx.com/api-reference/call-commands/transfer-call and https://www.twilio.com/docs/voice/twiml/dial .
+
+## Later Telnyx parallel/composition continuation
+
+Telnyx simultaneous linked Dial execution and supported buyer/group/routing-only flow composition now have application code. The earlier exclusions above describe the original checkpoint and are superseded only for the supported subsets in TELNYX_PARALLEL.md and CARRIER_COMPOSITION.md. Full interactive/media flows, mixed nested batches and cross-buyer financial reassignment remain open.
